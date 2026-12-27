@@ -410,17 +410,24 @@ it("keeps the detail when the saved summary is older", async () => {
   await expect.element(page.getByText("All checks passed")).toBeVisible();
 });
 
-it("drops the failed count and Fix once a newer summary says the checks passed", async () => {
-  await using screen = await setup();
-  state.status = "failure";
-  await rerenderRow(screen);
-  await expect.element(screen.getByRole("button", { name: "Fix" })).toBeVisible();
-  await expect.element(screen.getByText("1 failed")).toBeVisible();
-  state.summary = summary({ checksState: "passing" });
-  await rerenderRow(screen);
-  await expect.element(screen.getByRole("button", { name: "Fix" })).not.toBeInTheDocument();
-  await expect.element(screen.getByText("1 failed")).not.toBeInTheDocument();
-});
+it.each(["failure", "pending"] as const)(
+  "offers Merge instead of the cached %s check once a newer summary says the checks passed",
+  async (status) => {
+    await using screen = await setup();
+    state.status = status;
+    await rerenderRow(screen);
+    await expect.element(screen.getByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+    if (status === "failure") {
+      await expect.element(screen.getByRole("button", { name: "Fix" })).toBeVisible();
+      await expect.element(screen.getByText("1 failed")).toBeVisible();
+    }
+    state.summary = summary({ checksState: "passing" });
+    await rerenderRow(screen);
+    await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Fix" })).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1 failed")).not.toBeInTheDocument();
+  },
+);
 
 it("keeps Merge when a newer summary says the checks passed and every row was skipped", async () => {
   await using screen = await setup();

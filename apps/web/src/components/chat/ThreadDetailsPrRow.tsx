@@ -220,7 +220,10 @@ export function ThreadDetailsPrRow({
   );
   const [confirmingMerge, setConfirmingMerge] = useState(false);
 
-  const detailAction = resolveThreadPanelPullRequestAction(detail);
+  const latestChecks = checksStale
+    ? (checksState ?? "none")
+    : classifyPullRequestChecks(detail?.checks ?? []);
+  const detailAction = resolveThreadPanelPullRequestAction(detail, latestChecks);
   const rowAction =
     pendingAction === "ready" || pendingAction === "merge"
       ? pendingAction
@@ -237,9 +240,6 @@ export function ThreadDetailsPrRow({
     setConfirmingMerge(false);
   }
   const conflicting = isPullRequestConflicting(detail);
-  const hoverChecksState = checksStale
-    ? (checksState ?? "none")
-    : classifyPullRequestChecks(detail?.checks ?? []);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     detail ? allowedPullRequestMergeMethods(detail) : [],
     null,
@@ -408,13 +408,13 @@ export function ThreadDetailsPrRow({
                     {detail.baseBranch} ← {detail.headBranch}
                   </div>
                 </div>
-                {detail.state === "open" && hoverChecksState !== "none" ? (
+                {detail.state === "open" && latestChecks !== "none" ? (
                   <div className="flex min-w-0 items-center gap-2">
                     <PullRequestCheckStatusIcon
                       status={
-                        hoverChecksState === "failing"
+                        latestChecks === "failing"
                           ? "failure"
-                          : hoverChecksState === "pending"
+                          : latestChecks === "pending"
                             ? "pending"
                             : "success"
                       }

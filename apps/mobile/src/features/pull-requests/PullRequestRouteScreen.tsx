@@ -108,6 +108,11 @@ import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
 import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestReactions } from "./PullRequestReactions";
+import {
+  newestDisplayedPullRequestSummary,
+  overlayPullRequestSummary,
+  pullRequestPendingEditsFor,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useProject } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -610,8 +615,19 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
-  const pr = usePullRequestLiveChecks(params, result.data);
+  const live = usePullRequestLiveChecks(params, result.data);
   const summary = params.initialSummary;
+  const pendingEdits = useAtomValue(
+    pullRequestPendingEditsFor(params.environmentId as EnvironmentId, target.input),
+  );
+  const sharedSummary = newestDisplayedPullRequestSummary(
+    live,
+    false,
+    summary ?? null,
+    target.input,
+    pendingEdits,
+  );
+  const pr = overlayPullRequestSummary(live, sharedSummary);
   const identity = pr ?? summary;
   const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
   const artifacts = useMemo(

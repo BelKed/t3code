@@ -5,12 +5,10 @@ import type {
   PullRequestCheck,
   PullRequestCheckStatus,
   PullRequestChecksState,
-  PullRequestDetail,
   PullRequestLabel,
   PullRequestMergeability,
   PullRequestReviewDecision,
   PullRequestState,
-  PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
@@ -324,36 +322,6 @@ export function pullRequestChecksStatePresentation(
 ) {
   const presentation = CHECKS_STATE_PRESENTATION[state];
   return { ...presentation, label: resolve(presentation.label) };
-}
-
-export function pullRequestChecksState(
-  checks: ReadonlyArray<PullRequestCheck>,
-): PullRequestChecksState | null {
-  if (checks.length === 0) return null;
-  const statuses = new Set(checks.map((check) => check.status));
-  if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
-  if (statuses.has("pending") || statuses.has("action-required")) return "pending";
-  return statuses.has("success") ? "passing" : null;
-}
-
-/**
- * The checks state to show when a summary may be newer than the detail. `checksStale` means the
- * detail's check rows no longer describe it, so they must not be shown as current.
- */
-export function resolveLatestPullRequestChecks(
-  detail: Pick<PullRequestDetail, "checks"> | null,
-  summary: Pick<PullRequestSummary, "checksState"> | null,
-): { checksState: PullRequestChecksState | null; checksStale: boolean } {
-  const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
-  const latestChecksState =
-    summary?.checksState === undefined ? detailChecksState : summary.checksState;
-  // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
-  const checksState =
-    latestChecksState !== "failing" &&
-    detail?.checks.some((check) => check.status === "action-required")
-      ? "pending"
-      : latestChecksState;
-  return { checksState, checksStale: checksState !== detailChecksState };
 }
 
 const REVIEW_OUTCOME_PRESENTATION = {

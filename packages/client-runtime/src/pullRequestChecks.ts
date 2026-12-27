@@ -1,7 +1,9 @@
 import type {
   PullRequestCheck,
   PullRequestChecks,
+  PullRequestChecksState,
   PullRequestDetail,
+  PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
 
 export function resolvePullRequestDetailChecks(
@@ -38,4 +40,34 @@ export function pullRequestChecksRefreshIntervalMs(
     checks.some((check) => check.status === "pending" || check.status === "action-required")
     ? 45_000
     : 60_000;
+}
+
+export function pullRequestChecksState(
+  checks: ReadonlyArray<PullRequestCheck>,
+): PullRequestChecksState | null {
+  if (checks.length === 0) return null;
+  const statuses = new Set(checks.map((check) => check.status));
+  if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
+  if (statuses.has("pending") || statuses.has("action-required")) return "pending";
+  return statuses.has("success") ? "passing" : null;
+}
+
+/**
+ * The checks state to show when a summary may be newer than the detail. `checksStale` means the
+ * detail's check rows no longer describe it, so they must not be shown as current.
+ */
+export function resolveLatestPullRequestChecks(
+  detail: Pick<PullRequestDetail, "checks"> | null,
+  summary: Pick<PullRequestSummary, "checksState"> | null,
+): { checksState: PullRequestChecksState | null; checksStale: boolean } {
+  const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
+  const latestChecksState =
+    summary?.checksState === undefined ? detailChecksState : summary.checksState;
+  // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
+  const checksState =
+    latestChecksState !== "failing" &&
+    detail?.checks.some((check) => check.status === "action-required")
+      ? "pending"
+      : latestChecksState;
+  return { checksState, checksStale: checksState !== detailChecksState };
 }

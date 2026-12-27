@@ -1,7 +1,11 @@
 import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
+import {
+  pullRequestChecksState,
+  resolveLatestPullRequestChecks,
+  resolvePullRequestDetailChecks,
+} from "./pullRequestChecks.ts";
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
@@ -66,5 +70,46 @@ describe("resolvePullRequestDetailChecks", () => {
     ).toBe(1);
     const refreshed = detail({ observedAt: 3_000, checks: [pending] });
     expect(resolvePullRequestDetailChecks(refreshed, checks, true)).toBe(refreshed);
+  });
+});
+
+describe("pullRequestChecksState", () => {
+  it("maps check rows to the rollup state", () => {
+    expect(pullRequestChecksState([])).toBeNull();
+    expect(pullRequestChecksState([{ status: "success" } as never])).toBe("passing");
+    expect(pullRequestChecksState([{ status: "pending" } as never])).toBe("pending");
+    expect(pullRequestChecksState([{ status: "action-required" } as never])).toBe("pending");
+    expect(pullRequestChecksState([{ status: "failure" } as never])).toBe("failing");
+    expect(
+      pullRequestChecksState([{ status: "success" } as never, { status: "failure" } as never]),
+    ).toBe("failing");
+  });
+});
+
+describe("resolveLatestPullRequestChecks", () => {
+  it("prefers a newer summary but keeps action-required rows visible", () => {
+    const actionRequired = detail({
+      checks: [{ name: "deploy", status: "action-required", url: null, description: null }],
+    });
+
+    // A passing summary cannot clear an action-required check the detail already shows.
+    expect(resolveLatestPullRequestChecks(actionRequired, { checksState: "passing" })).toEqual({
+      checksState: "pending",
+      checksStale: false,
+    });
+    expect(resolveLatestPullRequestChecks(actionRequired, { checksState: "failing" })).toEqual({
+      checksState: "failing",
+      checksStale: true,
+    });
+    expect(resolveLatestPullRequestChecks(actionRequired, null)).toEqual({
+      checksState: "pending",
+      checksStale: false,
+    });
+    expect(
+      resolveLatestPullRequestChecks(detail({ checks: [] }), { checksState: "passing" }),
+    ).toEqual({
+      checksState: "passing",
+      checksStale: true,
+    });
   });
 });

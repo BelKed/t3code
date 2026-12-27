@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import {
+  newestDisplayedPullRequestSummary,
+  newestPullRequestSummary,
   overlayPullRequestSummary,
   pullRequestPendingEditsFor,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -18,8 +20,6 @@ import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import {
-  newestDisplayedPullRequestSummary,
-  newestPullRequestSummary,
   pullRequestEnvironment,
   pullRequestListEntryToSummary,
   useSharedPullRequestSummary,

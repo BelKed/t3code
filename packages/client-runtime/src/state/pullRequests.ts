@@ -512,6 +512,24 @@ export function newestPullRequestSummary(
   return comparePullRequestSummaries(current, observed) >= 0 ? observed : current;
 }
 
+/** A stored snapshot carries no edit, so a shared summary dated the same wins over it. */
+export function newestDisplayedPullRequestSummary(
+  detail: PullRequestSummary | null,
+  fromSnapshot: boolean,
+  shared: PullRequestSummary | null,
+  reference: PullRequestRef,
+  edits: ReadonlyArray<PullRequestPendingEdit>,
+): PullRequestSummary | null {
+  // With no shared summary the snapshot is all there is, and no answer applied its edits yet.
+  return applyPullRequestSummaryEdits(
+    reference,
+    fromSnapshot
+      ? newestPullRequestSummary(detail, shared)
+      : newestPullRequestSummary(shared, detail),
+    edits,
+  );
+}
+
 /** `detail` with what a newer summary says laid over it; itself when the summary adds nothing. */
 export function overlayPullRequestSummary(
   detail: PullRequestDetail | null,

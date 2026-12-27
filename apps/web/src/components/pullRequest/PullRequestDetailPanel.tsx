@@ -187,12 +187,12 @@ import {
 } from "@t3tools/client-runtime/pull-request-actions";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
+import { resolveLatestPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import {
   PullRequestActorLabel,
   PullRequestMetaLine,
   PullRequestReviewDecisionGlyph,
   PullRequestReviewOutcomeIcon,
-  resolveLatestPullRequestChecks,
   pullRequestChecksStatePresentation,
   pullRequestReviewOutcomeToneClassName,
   resolvePullRequestState,

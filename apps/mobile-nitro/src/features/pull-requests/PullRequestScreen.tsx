@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-activity-filter";
 import {
   pullRequestChecksRefreshIntervalMs,
+  resolveLatestPullRequestChecks,
   resolvePullRequestDetailChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
 import {
@@ -19,7 +20,10 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
+  newestDisplayedPullRequestSummary,
+  overlayPullRequestSummary,
   pullRequestArtifactPage,
+  pullRequestPendingEditsFor,
   type PullRequestArtifactPage,
   type PullRequestArtifactSelection,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -812,7 +816,7 @@ export function PullRequestScreen() {
   const liveChecksSupported = pullRequestChecksSupported && baseDetail !== null;
   const checksResult = useAtomValue(liveChecksSupported ? pullRequests.checks(target) : NO_CHECKS);
   const checks = AsyncResult.getOrElse(checksResult, () => null);
-  const pr = useMemo(
+  const readDetail = useMemo(
     () => resolvePullRequestDetailChecks(baseDetail, checks, true),
     [baseDetail, checks],
   );
@@ -834,6 +838,19 @@ export function PullRequestScreen() {
       params.projectId,
       params.repository,
     ],
+  );
+  const pendingEdits = useAtomValue(pullRequestPendingEditsFor(params.environmentId, target.input));
+  const sharedSummary = newestDisplayedPullRequestSummary(
+    readDetail,
+    false,
+    summary,
+    target.input,
+    pendingEdits,
+  );
+  const pr = overlayPullRequestSummary(readDetail, sharedSummary);
+  const { checksState: latestChecksState, checksStale } = resolveLatestPullRequestChecks(
+    readDetail,
+    sharedSummary,
   );
   const identity: PullRequestHeaderIdentity | null = pr ?? summary;
   const project = useAtomValue(projectAtomOrNone(params.environmentId, params.projectId));
@@ -1338,15 +1355,19 @@ export function PullRequestScreen() {
       artifactsEnabled,
       guidesEnabled,
       stack: stackState,
+      checksState: latestChecksState,
+      checksStale,
       expanded,
       toggleExpanded,
     }),
     [
       action,
       activity,
+      checksStale,
       expanded,
       artifactsEnabled,
       guidesEnabled,
+      latestChecksState,
       params,
       permissions,
       pr,

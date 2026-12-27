@@ -65,13 +65,15 @@ import {
   observedPullRequestSummary,
   observePullRequestChecks,
   observePullRequestMetadata,
-  newestPullRequestSummary,
-  newestDisplayedPullRequestSummary,
   rememberPullRequestListAnswer,
   restorePullRequestList,
   usePullRequestList,
   useSharedPullRequestSummary,
 } from "./pullRequests";
+import {
+  newestDisplayedPullRequestSummary,
+  newestPullRequestSummary,
+} from "@t3tools/client-runtime/state/pull-requests";
 
 function summary(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
   return {

@@ -32,11 +32,8 @@ import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
-import {
-  newestDisplayedPullRequestSummary,
-  pullRequestEnvironment,
-  useSharedPullRequestSummary,
-} from "~/state/pullRequests";
+import { newestDisplayedPullRequestSummary } from "@t3tools/client-runtime/state/pull-requests";
+import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   useEnvironmentQueryIsNewer,
@@ -55,11 +52,11 @@ import {
 } from "../pullRequest/pullRequestDetail.logic";
 import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
+import { resolveLatestPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import {
   pullRequestChecksStatePresentation,
   PullRequestCheckStatusIcon,
   PullRequestDiffStat,
-  resolveLatestPullRequestChecks,
   resolvePullRequestState,
 } from "../pullRequest/pullRequestPresentation";
 import {

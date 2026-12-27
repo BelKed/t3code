@@ -88,6 +88,8 @@ export type OverviewContextValue = {
   readonly guidesEnabled: boolean;
   readonly artifactsEnabled: boolean;
   readonly stack: PullRequestStackState;
+  readonly checksState: "passing" | "failing" | "pending" | null;
+  readonly checksStale: boolean;
   readonly expanded: ReadonlySet<string>;
   readonly toggleExpanded: (key: string) => void;
 };
@@ -288,19 +290,51 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
 function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
   const m = useMessages();
-  const { expanded, toggleExpanded, action } = useOverview();
+  const {
+    expanded,
+    toggleExpanded,
+    action,
+    checksState: latestChecksState,
+    checksStale,
+  } = useOverview();
   const { pr } = props;
   const open = expanded.has("checks");
   const checks = pullRequestChecksSummary(pr.checks, m);
+  const stale = checksStale && latestChecksState !== null;
+  const title = stale
+    ? latestChecksState === "passing"
+      ? m(msg("Checks completed"))
+      : latestChecksState === "failing"
+        ? m(msg("Checks failing"))
+        : m(msg("Checks running"))
+    : checks.title;
+  const icon = stale
+    ? latestChecksState === "passing"
+      ? "checkmark.circle"
+      : latestChecksState === "failing"
+        ? "exclamationmark.circle"
+        : "clock"
+    : checks.icon;
+  const tint = stale
+    ? toneColor(
+        theme,
+        latestChecksState === "passing"
+          ? "success"
+          : latestChecksState === "failing"
+            ? "danger"
+            : "warning",
+      )
+    : toneColor(theme, checks.tone);
+  const count = stale ? undefined : checks.count;
   const definition = sourceControlClients.get(pr.provider);
   const shown = pr.checks.filter((check) => check.placeholder !== true);
   return (
     <View>
       <CardRow
-        title={checks.title}
-        icon={checks.icon}
-        tint={toneColor(theme, checks.tone)}
-        {...(checks.count === undefined ? {} : { value: checks.count })}
+        title={title}
+        icon={icon}
+        tint={tint}
+        {...(count === undefined ? {} : { value: count })}
         expanded={open}
         onPress={() => toggleExpanded("checks")}
       />

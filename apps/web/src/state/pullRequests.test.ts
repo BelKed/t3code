@@ -155,6 +155,7 @@ describe("pull request detail overlay", () => {
     additions: 47,
     deletions: 32,
     headSha: "shown-head",
+    mergeability: "mergeable",
   } as PullRequestDetail;
   const shown = (other: PullRequestSummary) =>
     overlayPullRequestSummary(
@@ -168,14 +169,17 @@ describe("pull request detail overlay", () => {
       isDraft: true,
       changedFiles: 84,
       headSha: "unseen-head",
+      mergeability: "unknown",
     });
     expect(shown(newer)).toMatchObject({
+      mergeability: "mergeable",
       isDraft: true,
       changedFiles: 84,
       additions: 47,
       deletions: 32,
       headSha: "shown-head",
     });
+    expect(shown({ ...newer, mergeability: "conflicting" })?.mergeability).toBe("conflicting");
   });
 
   it("leaves a detail alone when the summary is older", () => {

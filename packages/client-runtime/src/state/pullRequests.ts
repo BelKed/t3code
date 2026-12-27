@@ -531,7 +531,11 @@ export function overlayPullRequestSummary(
     additions: summary.additions ?? detail.additions,
     deletions: summary.deletions ?? detail.deletions,
     changedFiles: summary.changedFiles ?? detail.changedFiles,
-    mergeability: summary.mergeability ?? detail.mergeability,
+    // Hosts compute this lazily, so "unknown" must not erase a verdict the detail already has.
+    mergeability:
+      summary.mergeability === undefined || summary.mergeability === "unknown"
+        ? detail.mergeability
+        : summary.mergeability,
     closedAt: summary.closedAt === undefined ? detail.closedAt : summary.closedAt,
     mergedAt: summary.mergedAt === undefined ? detail.mergedAt : summary.mergedAt,
     isDraft: summary.isDraft ?? detail.isDraft,

@@ -30,7 +30,10 @@ const state = vi.hoisted(() => ({
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
   summary: null as PullRequestSummary | null,
   checksSupported: true,
-  panelData: null as { key: string; data: object } | null,
+  panelData: new Map<string, object>(),
+  // Queries read through `useEnvironmentQuery`, and checks answers that reached only one query.
+  queried: new Set<unknown>(),
+  answered: new Map<unknown, PullRequestCheck["status"]>(),
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -66,7 +69,7 @@ vi.mock(import("~/state/pullRequests"), async (importOriginal) => ({
   useSharedPullRequestSummary: () => state.summary,
 }));
 
-const queryData = () => ({
+const queryData = (atom: unknown) => ({
   projectId: ProjectId.make("project"),
   workspaceRoot: "/workspace",
   url: "https://github.com/owner/repo/pull/1",
@@ -84,7 +87,10 @@ const queryData = () => ({
   changedFiles: 1,
   additions: 1,
   deletions: 0,
-  checks: [state.status, ...(state.extraStatus ? [state.extraStatus] : [])].map((status) => ({
+  checks: [
+    state.answered.get(atom) ?? state.status,
+    ...(state.extraStatus ? [state.extraStatus] : []),
+  ].map((status) => ({
     name: `CI-${status}`,
     status,
     description: null,
@@ -99,9 +105,10 @@ const queryData = () => ({
   },
 });
 // One object per content: the panel's hook compares reads by identity.
-const readData = () => {
+const readData = (atom: unknown) => {
+  state.queried.add(atom);
   const data = {
-    ...queryData(),
+    ...queryData(atom),
     code: { additions: 1, deletions: 0 },
     tests: { additions: 0, deletions: 0 },
     mocks: { additions: 0, deletions: 0 },
@@ -109,17 +116,17 @@ const readData = () => {
     docs: { additions: 7, deletions: 3 },
   };
   const key = JSON.stringify(data);
-  if (state.panelData?.key !== key) state.panelData = { key, data };
-  return state.panelData.data;
+  if (!state.panelData.has(key)) state.panelData.set(key, data);
+  return state.panelData.get(key)!;
 };
 vi.mock(import("~/state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentQuerySelector: ((atom: unknown, select: (result: unknown) => unknown) =>
-    select(atom === null ? AsyncResult.initial() : AsyncResult.success(queryData()))) as never,
+    select(atom === null ? AsyncResult.initial() : AsyncResult.success(queryData(atom)))) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
   useEnvironmentQuery: ((atom: unknown) => ({
-    data: atom === null ? null : readData(),
+    data: atom === null ? null : readData(atom),
     dataUpdatedAt: 0,
     isPending: false,
     isSuccess: atom !== null,
@@ -296,6 +303,8 @@ async function setup() {
   state.projectMergeMethods = {};
   state.summary = null;
   state.checksSupported = true;
+  state.queried.clear();
+  state.answered.clear();
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
@@ -478,10 +487,11 @@ it("keeps the live failure over a saved passing snapshot that the host dated lat
   await expect.element(screen.getByText("1 failed")).toBeVisible();
 });
 
+/** The panel's read of the pull request, named as opening its URL names it. */
 function PanelChecks() {
   const { checksState } = usePullRequestDetail(
     threadRef.environmentId,
-    { projectId: repositoryProject.id, repository: "owner/repo", number: 1 },
+    { projectId: repositoryProject.id, host: "github.com", repository: "owner/repo", number: 1 },
     null,
     { loadActivity: false },
   );
@@ -518,6 +528,58 @@ it.each([
     const merge = screen.getByRole("button", { name: "Merge" });
     if (expected === "passing") await expect.element(merge).toBeVisible();
     else await expect.element(merge).not.toBeInTheDocument();
+  },
+);
+
+// The card named it without a host, so it kept its own queries and its own answers.
+it.each([
+  { name: "no branch pull request", remote: "owner/repo", pr: null },
+  {
+    name: "a remote that spells the repository apart from its URL",
+    remote: "Owner/Repo",
+    pr: {
+      number: 1,
+      title: "Test PR",
+      url: "https://github.com/Owner/Repo/pull/1",
+      baseRef: "main",
+      headRef: "feature",
+      state: "open" as const,
+    },
+  },
+])(
+  "shows the card a checks answer the panel got, without a saved link and with $name",
+  async ({ remote, pr }) => {
+    await using screen = await setup();
+    const render = () =>
+      act(async () => {
+        await screen.rerender(
+          <>
+            <ThreadDetailsPrRow
+              environmentId={EnvironmentId.make("environment")}
+              pr={pr}
+              number={1}
+              status={null}
+              project={{
+                ...repositoryProject,
+                repositoryIdentity: {
+                  ...repositoryProject.repositoryIdentity,
+                  displayName: remote,
+                },
+              }}
+              label="Test PR"
+              onOpen={vi.fn()}
+            />
+            <PanelChecks />
+          </>,
+        );
+      });
+    await render();
+    await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+    for (const atom of state.queried) state.answered.set(atom, "failure");
+    await render();
+    await expect.element(screen.getByText("Panel checks: failing")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1 failed")).toBeVisible();
   },
 );
 

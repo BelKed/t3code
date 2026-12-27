@@ -47,6 +47,7 @@ import {
   describePullRequestChecks,
   isPullRequestConflicting,
   resolvePullRequestMergeMethod,
+  resolvePullRequestReferenceHost,
   resolveThreadPanelPullRequestAction,
 } from "../pullRequest/pullRequestDetail.logic";
 import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
@@ -131,13 +132,26 @@ export function ThreadDetailsPrRow({
   const serverConfigs = useServerConfigs();
   const supportsPullRequests = serverConfigs.get(environmentId) !== undefined;
   const repository = sourceControlClients.repositorySelector(project?.repositoryIdentity);
+  // Without a saved link, name the pull request as opening its URL in the panel does. The queries
+  // are keyed on the host and the repository's spelling, so any other name reads it a second time.
+  const branchLink = pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link : undefined;
+  const requested =
+    linkedReference ??
+    (repository === null
+      ? null
+      : branchLink
+        ? {
+            host: branchLink.authority ?? branchLink.host,
+            repository: branchLink.repository,
+            number,
+          }
+        : { repository, number });
   const reference: PullRequestRef | null =
-    supportsPullRequests && project !== null
-      ? linkedReference
-        ? { ...linkedReference, projectId: project.id as ProjectId }
-        : repository !== null
-          ? { projectId: project.id as ProjectId, repository, number }
-          : null
+    supportsPullRequests && project !== null && requested !== null
+      ? resolvePullRequestReferenceHost(
+          { ...requested, projectId: project.id as ProjectId },
+          project.repositoryIdentity,
+        )
       : null;
   const detailAtom =
     reference === null

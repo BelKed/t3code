@@ -1,7 +1,7 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PullRequestCheck } from "@t3tools/contracts/pullRequest";
+import type { PullRequestCheck, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { DraftId } from "~/composerDraftStore";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   projects: [] as unknown[],
   pullRequests: [] as unknown[],
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
+  summary: null as PullRequestSummary | null,
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -50,6 +51,10 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
 }));
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
+vi.mock(import("~/state/pullRequests"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSharedPullRequestSummary: () => state.summary,
+}));
 
 const queryData = () => ({
   projectId: ProjectId.make("project"),
@@ -61,6 +66,7 @@ const queryData = () => ({
   isDraft: state.isDraft,
   unresolvedThreadsBlockMerge: state.unresolvedThreadsBlockMerge,
   headSha: state.headSha,
+  updatedAt: "2026-11-18T12:00:00.000Z",
   mergeability: "mergeable",
   headBranch: "feature",
   baseBranch: "main",
@@ -265,6 +271,7 @@ async function setup() {
   state.projects = [];
   state.pullRequests = [];
   state.projectMergeMethods = {};
+  state.summary = null;
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
@@ -336,6 +343,83 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+});
+
+const summary = (overrides: Partial<PullRequestSummary>): PullRequestSummary => ({
+  provider: SourceControlProviderKind.make("github"),
+  projectId: repositoryProject.id,
+  repository: "owner/repo",
+  number: 1,
+  title: "Test PR",
+  url: "https://github.com/owner/repo/pull/1",
+  state: "open",
+  isDraft: false,
+  headBranch: "feature",
+  baseBranch: "main",
+  updatedAt: "2026-11-18T13:00:00.000Z",
+  changedFiles: 84,
+  checksState: "pending",
+  ...overrides,
+});
+
+async function rerenderRow(screen: Awaited<ReturnType<typeof setup>>) {
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="Test PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+}
+
+// The card kept offering Merge after the thread had seen the pull request change.
+it.each([
+  { name: "draft", overrides: { isDraft: true }, label: "draft", action: "Ready" },
+  { name: "running checks", overrides: {}, label: "open", action: null },
+  { name: "merge", overrides: { state: "merged" as const }, label: "merged", action: null },
+])("shows a newer $name over the older detail", async ({ overrides, label, action }) => {
+  await using screen = await setup();
+  state.summary = summary(overrides);
+  await rerenderRow(screen);
+  const open = screen.getByRole("button", { name: `Pull request #1, ${label}: Test PR` });
+  await expect.element(open).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+  if (action !== null) {
+    await expect.element(screen.getByRole("button", { name: action })).toBeVisible();
+  }
+  expect(screen.container.querySelector('[aria-label*="All checks passed"]')).toBeNull();
+  await userEvent.hover(open);
+  await expect.element(page.getByText(/^84 files/)).toBeVisible();
+  await expect.element(page.getByText("All checks passed")).not.toBeInTheDocument();
+});
+
+it("keeps the detail when the saved summary is older", async () => {
+  await using screen = await setup();
+  state.summary = summary({ isDraft: true, updatedAt: "2026-11-18T11:00:00.000Z" });
+  await rerenderRow(screen);
+  await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+  const open = screen.getByRole("button", { name: "Pull request #1, open: Test PR" });
+  await userEvent.hover(open);
+  await expect.element(page.getByText(/^1 file/)).toBeVisible();
+  await expect.element(page.getByText("All checks passed")).toBeVisible();
+});
+
+it("drops the failed count and Fix once a newer summary says the checks passed", async () => {
+  await using screen = await setup();
+  state.status = "failure";
+  await rerenderRow(screen);
+  await expect.element(screen.getByRole("button", { name: "Fix" })).toBeVisible();
+  await expect.element(screen.getByText("1 failed")).toBeVisible();
+  state.summary = summary({ checksState: "passing" });
+  await rerenderRow(screen);
+  await expect.element(screen.getByRole("button", { name: "Fix" })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("1 failed")).not.toBeInTheDocument();
 });
 
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {

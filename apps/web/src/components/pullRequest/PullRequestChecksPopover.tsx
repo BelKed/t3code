@@ -178,7 +178,7 @@ export function PullRequestChecksPopover({
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
   const countLabel =
-    variant === "count" && checks !== undefined
+    variant === "count" && checks !== undefined && !stale
       ? pullRequestChecksCountLabel(checks, resolve)
       : null;
   return (

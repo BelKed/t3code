@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import {
@@ -53,8 +52,9 @@ import {
 import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import {
-  acceptedPullRequestChecksObservedAt,
+  acceptedPullRequestChecks,
   resolveLatestPullRequestChecks,
+  resolvePullRequestDetailChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
 import {
   pullRequestChecksStatePresentation,
@@ -160,11 +160,7 @@ export function ThreadDetailsPrRow({
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
   const readDetail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
-  const checksObservedAt = acceptedPullRequestChecksObservedAt(
-    detailData,
-    checksData,
-    checksAreNewer,
-  );
+  const checksRead = acceptedPullRequestChecks(detailData, checksData, checksAreNewer);
   // Lists, the thread and the panel can see a change before this row reads the detail again.
   const observedSummary = useSharedPullRequestSummary(environmentId, reference, {
     restoreDetail: true,
@@ -181,9 +177,11 @@ export function ThreadDetailsPrRow({
           pendingEdits,
         );
   const detail = overlayPullRequestSummary(readDetail, sharedSummary);
-  const { checksState, checksStale } = resolveLatestPullRequestChecks(readDetail, sharedSummary, {
-    checksObservedAt,
-  });
+  const { checksState, checksStale } = resolveLatestPullRequestChecks(
+    readDetail,
+    sharedSummary,
+    checksRead,
+  );
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  acceptedPullRequestChecksObservedAt,
+  acceptedPullRequestChecks,
+  resolveLatestPullRequestChecks,
   resolvePullRequestDetailChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
 import {
@@ -102,15 +103,11 @@ export function usePullRequestDetail(
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
       : null,
   );
+  const checksAreNewer = checksQuery.dataUpdatedAt >= detailQuery.dataUpdatedAt;
   const liveDetail = resolvePullRequestDetailChecks(
     detailQuery.data,
     checksQuery.data,
-    checksQuery.dataUpdatedAt >= detailQuery.dataUpdatedAt,
-  );
-  const checksObservedAt = acceptedPullRequestChecksObservedAt(
-    detailQuery.data,
-    checksQuery.data,
-    checksQuery.dataUpdatedAt >= detailQuery.dataUpdatedAt,
+    checksAreNewer,
   );
   usePullRequestChecksRefresh({
     refresh: () => {
@@ -177,6 +174,12 @@ export function usePullRequestDetail(
     pendingEdits,
   );
   const coreDetail = overlayPullRequestSummary(resolvedCoreDetail, sharedSummary);
+  // From the detail as read: the overlay above gives it the summary's `updatedAt`.
+  const { checksState, checksStale } = resolveLatestPullRequestChecks(
+    resolvedCoreDetail,
+    sharedSummary,
+    acceptedPullRequestChecks(detailQuery.data, checksQuery.data, checksAreNewer),
+  );
   const detail =
     coreDetail === null
       ? null
@@ -241,7 +244,8 @@ export function usePullRequestDetail(
     sharedSummary,
     coreDetail,
     detail: stableDetail,
-    checksObservedAt,
+    checksState,
+    checksStale,
     observedAt: detail?.observedAt,
   };
 }

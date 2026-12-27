@@ -5,7 +5,7 @@ import {
   type ActivityFilter,
 } from "@t3tools/client-runtime/pull-request-activity-filter";
 import {
-  acceptedPullRequestChecksObservedAt,
+  acceptedPullRequestChecks,
   pullRequestChecksRefreshIntervalMs,
   resolveLatestPullRequestChecks,
   resolvePullRequestDetailChecks,
@@ -849,11 +849,10 @@ export function PullRequestScreen() {
     pendingEdits,
   );
   const pr = overlayPullRequestSummary(readDetail, sharedSummary);
-  const checksObservedAt = acceptedPullRequestChecksObservedAt(baseDetail, checks, true);
   const { checksState: latestChecksState, checksStale } = resolveLatestPullRequestChecks(
     readDetail,
     sharedSummary,
-    { checksObservedAt },
+    acceptedPullRequestChecks(baseDetail, checks, true),
   );
   const identity: PullRequestHeaderIdentity | null = pr ?? summary;
   const project = useAtomValue(projectAtomOrNone(params.environmentId, params.projectId));

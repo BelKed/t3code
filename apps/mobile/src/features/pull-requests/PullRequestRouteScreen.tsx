@@ -623,7 +623,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
-  const { detail: live, checksObservedAt } = usePullRequestLiveChecks(params, result.data);
+  const { detail: live, checksRead } = usePullRequestLiveChecks(params, result.data);
   const summary = params.initialSummary;
   const pendingEdits = useAtomValue(
     pullRequestPendingEditsFor(params.environmentId as EnvironmentId, target.input),
@@ -639,7 +639,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const { checksState: latestChecksState, checksStale } = resolveLatestPullRequestChecks(
     live,
     sharedSummary,
-    { checksObservedAt },
+    checksRead,
   );
   const identity = pr ?? summary;
   const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);

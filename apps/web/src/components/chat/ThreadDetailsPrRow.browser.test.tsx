@@ -29,6 +29,8 @@ const state = vi.hoisted(() => ({
   pullRequests: [] as unknown[],
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
   summary: null as PullRequestSummary | null,
+  checksSupported: true,
+  panelData: null as { key: string; data: object } | null,
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -42,7 +44,15 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     new Map([
       [
         EnvironmentId.make("environment"),
-        { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
+        {
+          environment: {
+            capabilities: {
+              pullRequests: true,
+              pullRequestChecks: state.checksSupported,
+              issues: state.issuesSupported,
+            },
+          },
+        },
       ],
     ])) as never,
   useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("environment")]),
@@ -67,6 +77,7 @@ const queryData = () => ({
   unresolvedThreadsBlockMerge: state.unresolvedThreadsBlockMerge,
   headSha: state.headSha,
   updatedAt: "2026-11-18T12:00:00.000Z",
+  observedAt: 100,
   mergeability: "mergeable",
   headBranch: "feature",
   baseBranch: "main",
@@ -87,21 +98,32 @@ const queryData = () => ({
     rebase: state.mergeMethods.includes("rebase"),
   },
 });
+// One object per content: the panel's hook compares reads by identity.
+const readData = () => {
+  const data = {
+    ...queryData(),
+    code: { additions: 1, deletions: 0 },
+    tests: { additions: 0, deletions: 0 },
+    mocks: { additions: 0, deletions: 0 },
+    generated: { additions: 0, deletions: 0 },
+    docs: { additions: 7, deletions: 3 },
+  };
+  const key = JSON.stringify(data);
+  if (state.panelData?.key !== key) state.panelData = { key, data };
+  return state.panelData.data;
+};
 vi.mock(import("~/state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
-    select(AsyncResult.success(queryData()))) as never,
+  useEnvironmentQuerySelector: ((atom: unknown, select: (result: unknown) => unknown) =>
+    select(atom === null ? AsyncResult.initial() : AsyncResult.success(queryData()))) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
-  useEnvironmentQuery: (() => ({
-    data: {
-      code: { additions: 1, deletions: 0 },
-      tests: { additions: 0, deletions: 0 },
-      mocks: { additions: 0, deletions: 0 },
-      generated: { additions: 0, deletions: 0 },
-      docs: { additions: 7, deletions: 3 },
-    },
+  useEnvironmentQuery: ((atom: unknown) => ({
+    data: atom === null ? null : readData(),
+    dataUpdatedAt: 0,
     isPending: false,
+    isSuccess: atom !== null,
+    refresh: vi.fn(),
   })) as never,
 }));
 vi.mock(import("../pullRequest/usePullRequestActions"), async (importOriginal) => ({
@@ -140,6 +162,7 @@ import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
+import { usePullRequestDetail } from "../pullRequest/usePullRequestDetail";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -272,6 +295,7 @@ async function setup() {
   state.pullRequests = [];
   state.projectMergeMethods = {};
   state.summary = null;
+  state.checksSupported = true;
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
@@ -357,10 +381,18 @@ const summary = (overrides: Partial<PullRequestSummary>): PullRequestSummary => 
   headBranch: "feature",
   baseBranch: "main",
   updatedAt: "2026-11-18T13:00:00.000Z",
+  // Read after the detail, as a list or thread read that saw the change first would be.
+  observedAt: 200,
   changedFiles: 84,
   checksState: "pending",
   ...overrides,
 });
+
+/** The thread link's stored snapshot, which carries no read time. */
+const savedSummary = (overrides: Partial<PullRequestSummary>): PullRequestSummary => {
+  const { observedAt: _, ...saved } = summary(overrides);
+  return saved;
+};
 
 async function rerenderRow(screen: Awaited<ReturnType<typeof setup>>) {
   await act(async () => {
@@ -401,7 +433,7 @@ it.each([
 
 it("keeps the detail when the saved summary is older", async () => {
   await using screen = await setup();
-  state.summary = summary({ isDraft: true, updatedAt: "2026-11-18T11:00:00.000Z" });
+  state.summary = savedSummary({ isDraft: true, updatedAt: "2026-11-18T11:00:00.000Z" });
   await rerenderRow(screen);
   await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
   const open = screen.getByRole("button", { name: "Pull request #1, open: Test PR" });
@@ -426,28 +458,68 @@ it.each(["failure", "pending"] as const)(
     await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Fix" })).not.toBeInTheDocument();
     await expect.element(screen.getByText("1 failed")).not.toBeInTheDocument();
-    expect(screen.container.querySelector('[aria-label*="All checks passed"]')).not.toBeNull();
   },
 );
 
-it("keeps the live failure when a saved passing summary has a newer updatedAt", async () => {
+it("keeps the live failure over a saved passing snapshot that the host dated later", async () => {
   await using screen = await setup();
-  // Saved snapshot says passing (no CI age); live detail/checks read shows failure.
   state.status = "failure";
-  state.summary = summary({
+  state.summary = savedSummary({
     checksState: "passing",
-    title: "New title from summary",
+    title: "Renamed",
     updatedAt: "2026-11-18T14:00:00.000Z",
   });
   await rerenderRow(screen);
+  await expect
+    .element(screen.getByRole("button", { name: "Pull request #1, open: Renamed" }))
+    .toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Merge" })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Fix" })).toBeVisible();
   await expect.element(screen.getByText("1 failed")).toBeVisible();
-  const open = screen.getByRole("button", {
-    name: "Pull request #1, open: New title from summary",
-  });
-  await expect.element(open).toBeVisible();
 });
+
+function PanelChecks() {
+  const { checksState } = usePullRequestDetail(
+    threadRef.environmentId,
+    { projectId: repositoryProject.id, repository: "owner/repo", number: 1 },
+    null,
+    { loadActivity: false },
+  );
+  return <output>Panel checks: {checksState}</output>;
+}
+
+it.each([
+  { read: "no separate checks read", checksSupported: false, expected: "passing" },
+  { read: "a separate checks read", checksSupported: true, expected: "pending" },
+])(
+  "gives the card and the panel the same CI state for a saved snapshot with $read",
+  async ({ checksSupported, expected }) => {
+    await using screen = await setup();
+    state.checksSupported = checksSupported;
+    state.status = "pending";
+    state.summary = savedSummary({ checksState: "passing" });
+    await act(async () => {
+      await screen.rerender(
+        <>
+          <ThreadDetailsPrRow
+            environmentId={EnvironmentId.make("environment")}
+            pr={null}
+            number={1}
+            status={null}
+            project={repositoryProject}
+            label="Test PR"
+            onOpen={vi.fn()}
+          />
+          <PanelChecks />
+        </>,
+      );
+    });
+    await expect.element(screen.getByText(`Panel checks: ${expected}`)).toBeVisible();
+    const merge = screen.getByRole("button", { name: "Merge" });
+    if (expected === "passing") await expect.element(merge).toBeVisible();
+    else await expect.element(merge).not.toBeInTheDocument();
+  },
+);
 
 it("keeps Merge when a newer summary says the checks passed and every row was skipped", async () => {
   await using screen = await setup();
@@ -455,6 +527,10 @@ it("keeps Merge when a newer summary says the checks passed and every row was sk
   state.summary = summary({ checksState: "passing" });
   await rerenderRow(screen);
   await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+  // Skipped rows alone show no indicator, so this one comes from the summary.
+  expect(
+    screen.container.querySelector('[aria-label="Open checks: All checks have passed"]'),
+  ).not.toBeNull();
 });
 
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {

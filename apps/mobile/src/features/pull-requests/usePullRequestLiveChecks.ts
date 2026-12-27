@@ -1,10 +1,10 @@
 import { useFocusEffect } from "@react-navigation/native";
 import {
-  acceptedPullRequestChecksObservedAt,
+  acceptedPullRequestChecks,
   pullRequestChecksRefreshIntervalMs,
   resolvePullRequestDetailChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
-import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import type { PullRequestChecks, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -18,7 +18,7 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 export function usePullRequestLiveChecks(
   params: PullRequestParams,
   detail: PullRequestDetail | null,
-): { detail: PullRequestDetail | null; checksObservedAt: number | undefined } {
+): { detail: PullRequestDetail | null; checksRead: PullRequestChecks | null } {
   const target = pullRequestTarget(params);
   const connected = usePullRequestConnected(target.environmentId);
   const supported =
@@ -29,7 +29,7 @@ export function usePullRequestLiveChecks(
   );
   // Both reads carry the server's observedAt; without it the poll is the fresher stream.
   const live = resolvePullRequestDetailChecks(detail, checks.data, true);
-  const checksObservedAt = acceptedPullRequestChecksObservedAt(detail, checks.data, true);
+  const checksRead = acceptedPullRequestChecks(detail, checks.data, true);
   // A failed read keeps polling; only a host that answers "no checks" (null) stops it.
   const enabled =
     connected && supported && live?.state === "open" && !(checks.isSuccess && checks.data === null);
@@ -40,5 +40,5 @@ export function usePullRequestLiveChecks(
     const timer = setInterval(refresh, intervalMs);
     return () => clearInterval(timer);
   });
-  return { detail: live, checksObservedAt };
+  return { detail: live, checksRead };
 }

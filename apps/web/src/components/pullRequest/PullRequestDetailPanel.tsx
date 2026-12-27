@@ -187,7 +187,6 @@ import {
 } from "@t3tools/client-runtime/pull-request-actions";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
-import { resolveLatestPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import {
   PullRequestActorLabel,
   PullRequestMetaLine,
@@ -544,7 +543,8 @@ export function PullRequestDetailPanel({
     activityQuery,
     activity,
     sharedSummary,
-    checksObservedAt,
+    checksState,
+    checksStale,
     coreDetail,
     detail,
     observedAt,
@@ -1646,9 +1646,6 @@ export function PullRequestDetailPanel({
   );
   const can = (action: PullRequestAction) =>
     detail !== null && canPerformPullRequestAction(detail, action);
-  const { checksState, checksStale } = resolveLatestPullRequestChecks(detail, sharedSummary, {
-    checksObservedAt,
-  });
   const primaryAction = detail
     ? resolvePullRequestPrimaryControl({
         state: detail.state,

@@ -8,7 +8,14 @@ import {
 } from "./pullRequestChecks.ts";
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
-  ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
+  ({
+    title: "Cache the title",
+    state: "open",
+    checks: [],
+    updatedAt: "2026-05-13T12:00:00Z",
+    observedAt: 100,
+    ...overrides,
+  }) as PullRequestDetail;
 
 describe("resolvePullRequestDetailChecks", () => {
   it("uses fresh checks for detail counts without replacing other PR fields", () => {
@@ -87,91 +94,102 @@ describe("pullRequestChecksState", () => {
 });
 
 describe("resolveLatestPullRequestChecks", () => {
-  it("prefers a newer summary but keeps action-required rows visible", () => {
-    const actionRequired = detail({
-      checks: [{ name: "deploy", status: "action-required", url: null, description: null }],
-    });
+  const rows = (status: PullRequestCheck["status"]) =>
+    detail({ checks: [{ name: "build", status, url: null, description: null }] });
+  const listRead = (checksState: "passing" | "failing" | "pending", observedAt: number) => ({
+    checksState,
+    observedAt,
+    updatedAt: "2026-05-13T12:00:00Z",
+  });
+  /** A thread link's snapshot: the host's date, but no read time. */
+  const saved = (updatedAt = "2026-05-13T12:01:00Z") => ({
+    checksState: "passing" as const,
+    updatedAt,
+  });
 
-    // A passing summary cannot clear an action-required check the detail already shows.
-    expect(resolveLatestPullRequestChecks(actionRequired, { checksState: "passing" })).toEqual({
+  it.each([
+    {
+      name: "checks read after the list beat its older pending",
+      status: "failure",
+      summary: listRead("pending", 200),
+      read: 300,
+      expected: "failing",
+      stale: false,
+    },
+    {
+      name: "a list read after the checks beats their rows",
+      status: "failure",
+      summary: listRead("passing", 300),
+      read: 200,
+      expected: "passing",
+      stale: true,
+    },
+    {
+      name: "a list read before the rows loses, whatever the host's date",
+      status: "failure",
+      summary: { ...listRead("passing", 50), updatedAt: "2026-05-13T12:01:00Z" },
+      read: null,
+      expected: "failing",
+      stale: false,
+    },
+    {
+      name: "a later saved snapshot wins without a separate checks read",
+      status: "failure",
+      summary: saved(),
+      read: null,
+      expected: "passing",
+      stale: true,
+    },
+    {
+      name: "a later saved snapshot loses to a separate checks read",
+      status: "failure",
+      summary: saved(),
+      read: 300,
+      expected: "failing",
+      stale: false,
+    },
+    {
+      name: "a saved snapshot dated like the detail loses",
+      status: "failure",
+      summary: saved("2026-05-13T12:00:00Z"),
+      read: null,
+      expected: "failing",
+      stale: false,
+    },
+    {
+      name: "a newer passing summary cannot clear action-required rows",
+      status: "action-required",
+      summary: listRead("passing", 300),
+      read: null,
+      expected: "pending",
+      stale: false,
+    },
+    {
+      name: "a newer failing summary replaces action-required rows",
+      status: "action-required",
+      summary: listRead("failing", 300),
+      read: null,
+      expected: "failing",
+      stale: true,
+    },
+  ] as const)("$name", ({ status, summary, read, expected, stale }) => {
+    expect(
+      resolveLatestPullRequestChecks(
+        rows(status),
+        summary,
+        read === null ? null : { observedAt: read },
+      ),
+    ).toEqual({ checksState: expected, checksStale: stale });
+  });
+
+  it("falls back to whichever of the detail and the summary there is", () => {
+    expect(resolveLatestPullRequestChecks(rows("action-required"), null)).toEqual({
       checksState: "pending",
       checksStale: false,
     });
-    expect(resolveLatestPullRequestChecks(actionRequired, { checksState: "failing" })).toEqual({
-      checksState: "failing",
-      checksStale: true,
-    });
-    expect(resolveLatestPullRequestChecks(actionRequired, null)).toEqual({
-      checksState: "pending",
+    expect(resolveLatestPullRequestChecks(null, saved())).toEqual({
+      checksState: "passing",
       checksStale: false,
-    });
-    expect(
-      resolveLatestPullRequestChecks(detail({ checks: [] }), { checksState: "passing" }),
-    ).toEqual({
-      checksState: "passing",
-      checksStale: true,
-    });
-  });
-
-  it("uses CI read age separately from PR metadata age", () => {
-    const sameUpdatedAt = "2026-05-13T12:00:00Z";
-    const failureRows = detail({
-      updatedAt: sameUpdatedAt,
-      observedAt: 100,
-      checks: [{ name: "build", status: "failure", url: null, description: null }],
-    });
-    const pendingSummary = {
-      checksState: "pending" as const,
-      observedAt: 200,
-      updatedAt: sameUpdatedAt,
-    };
-    const passingSummary = {
-      checksState: "passing" as const,
-      observedAt: 300,
-      updatedAt: sameUpdatedAt,
-    };
-
-    // Detail 100, list pending 200, live checks failure 300: live failure wins.
-    expect(
-      resolveLatestPullRequestChecks(failureRows, pendingSummary, { checksObservedAt: 300 }),
-    ).toEqual({ checksState: "failing", checksStale: false });
-    // Opposite: a truly newer summary can replace stale rows.
-    expect(
-      resolveLatestPullRequestChecks(
-        detail({
-          updatedAt: sameUpdatedAt,
-          observedAt: 100,
-          checks: [{ name: "build", status: "failure", url: null, description: null }],
-        }),
-        passingSummary,
-        { checksObservedAt: 100 },
-      ),
-    ).toEqual({ checksState: "passing", checksStale: true });
-  });
-
-  it("does not let a saved snapshot without CI age override live check reads", () => {
-    const failureRows = detail({
-      updatedAt: "2026-05-13T12:00:00Z",
-      observedAt: 100,
-      checks: [{ name: "build", status: "failure", url: null, description: null }],
-    });
-    const savedPassing = {
-      checksState: "passing" as const,
-      updatedAt: "2026-05-13T12:01:00Z",
-    };
-    // Live check read arrived (300) -> saved snapshot without observedAt cannot win.
-    expect(
-      resolveLatestPullRequestChecks(failureRows, savedPassing, { checksObservedAt: 300 }),
-    ).toEqual({ checksState: "failing", checksStale: false });
-    // No separate check read, metadata newer than detail -> snapshot may set CI.
-    expect(
-      resolveLatestPullRequestChecks(
-        detail({ updatedAt: "2026-05-13T12:00:00Z", observedAt: 100, checks: [] }),
-        savedPassing,
-      ),
-    ).toEqual({
-      checksState: "passing",
-      checksStale: true,
     });
   });
 });

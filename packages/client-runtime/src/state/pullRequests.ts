@@ -512,6 +512,32 @@ export function newestPullRequestSummary(
   return comparePullRequestSummaries(current, observed) >= 0 ? observed : current;
 }
 
+/** `detail` with what a newer summary says laid over it; itself when the summary adds nothing. */
+export function overlayPullRequestSummary(
+  detail: PullRequestDetail | null,
+  summary: PullRequestSummary | null,
+): PullRequestDetail | null {
+  if (detail === null || summary === null || summary === detail) return detail;
+  // `reviewDecision` stays the detail's: list and summary reads infer one from latest reviews,
+  // which counts approvals GitHub ignores, while detail reads carry only GitHub's own verdict.
+  return {
+    ...detail,
+    title: summary.title,
+    state: summary.state,
+    headBranch: summary.headBranch,
+    baseBranch: summary.baseBranch,
+    updatedAt: summary.updatedAt,
+    author: summary.author ?? detail.author,
+    additions: summary.additions ?? detail.additions,
+    deletions: summary.deletions ?? detail.deletions,
+    changedFiles: summary.changedFiles ?? detail.changedFiles,
+    mergeability: summary.mergeability ?? detail.mergeability,
+    closedAt: summary.closedAt === undefined ? detail.closedAt : summary.closedAt,
+    mergedAt: summary.mergedAt === undefined ? detail.mergedAt : summary.mergedAt,
+    isDraft: summary.isDraft ?? detail.isDraft,
+  };
+}
+
 export type ObservedPullRequestStatus = Pick<
   PullRequestSummary,
   "state" | "isDraft" | "title" | "updatedAt"

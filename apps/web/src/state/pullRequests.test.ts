@@ -9,7 +9,10 @@ import type {
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { it as effectIt } from "@effect/vitest";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  overlayPullRequestSummary,
+  type PullRequestAnswerHandlers,
+} from "@t3tools/client-runtime/state/pull-requests";
 import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
@@ -142,6 +145,41 @@ describe("pull request summary cache", () => {
     expect(newestDisplayedPullRequestSummary(loaded, true, null, loaded, [titleEdit])?.title).toBe(
       "Pending title",
     );
+  });
+});
+
+describe("pull request detail overlay", () => {
+  const detail = {
+    ...summary({ updatedAt: "2026-09-10T00:00:00Z" }),
+    changedFiles: 14,
+    additions: 47,
+    deletions: 32,
+    headSha: "shown-head",
+  } as PullRequestDetail;
+  const shown = (other: PullRequestSummary) =>
+    overlayPullRequestSummary(
+      detail,
+      newestDisplayedPullRequestSummary(detail, false, other, detail, []),
+    );
+
+  it("takes what a newer summary knows and keeps the rest, with the head that was read", () => {
+    const newer = summary({
+      updatedAt: "2026-09-11T00:00:00Z",
+      isDraft: true,
+      changedFiles: 84,
+      headSha: "unseen-head",
+    });
+    expect(shown(newer)).toMatchObject({
+      isDraft: true,
+      changedFiles: 84,
+      additions: 47,
+      deletions: 32,
+      headSha: "shown-head",
+    });
+  });
+
+  it("leaves a detail alone when the summary is older", () => {
+    expect(shown(summary({ updatedAt: "2026-09-09T00:00:00Z", isDraft: true }))).toBe(detail);
   });
 });
 

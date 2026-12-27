@@ -192,7 +192,7 @@ import {
   PullRequestMetaLine,
   PullRequestReviewDecisionGlyph,
   PullRequestReviewOutcomeIcon,
-  pullRequestChecksState,
+  resolveLatestPullRequestChecks,
   pullRequestChecksStatePresentation,
   pullRequestReviewOutcomeToneClassName,
   resolvePullRequestState,
@@ -1645,16 +1645,7 @@ export function PullRequestDetailPanel({
   );
   const can = (action: PullRequestAction) =>
     detail !== null && canPerformPullRequestAction(detail, action);
-  const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
-  const latestChecksState =
-    sharedSummary?.checksState === undefined ? detailChecksState : sharedSummary.checksState;
-  // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
-  const checksState =
-    latestChecksState !== "failing" &&
-    detail?.checks.some((check) => check.status === "action-required")
-      ? "pending"
-      : latestChecksState;
-  const checksStale = checksState !== detailChecksState;
+  const { checksState, checksStale } = resolveLatestPullRequestChecks(detail, sharedSummary);
   const primaryAction = detail
     ? resolvePullRequestPrimaryControl({
         state: detail.state,

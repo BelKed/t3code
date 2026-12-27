@@ -142,29 +142,27 @@ export function PullRequestChecksRow(
   const action = usePullRequestAction(props.params, props.pr);
   const definition = sourceControlClients.get(props.pr.provider);
   const stale = props.checksStale === true && props.checksState != null;
-  const title = stale
-    ? props.checksState === "passing"
-      ? gt`Checks passed`
+  // Existing wording and colors: the same mapping the loading screen uses for a summary.
+  const { title, icon, tint } = !stale
+    ? checks
+    : props.checksState === "passing"
+      ? {
+          title: gt`Checks completed`,
+          icon: "checkmark.circle" as const,
+          tint: "accent-adaptive-emerald-600-400",
+        }
       : props.checksState === "failing"
-        ? gt`Checks failed`
-        : gt`Checks pending`
-    : checks.title;
-  const icon = stale
-    ? props.checksState === "passing"
-      ? "checkmark.circle"
-      : props.checksState === "failing"
-        ? "exclamationmark.circle"
-        : "clock"
-    : checks.icon;
-  const tint = stale
-    ? props.checksState === "passing"
-      ? "success"
-      : props.checksState === "failing"
-        ? "danger"
-        : "warning"
-    : checks.tint;
+        ? {
+            title: gt`Checks failing`,
+            icon: "exclamationmark.circle" as const,
+            tint: "accent-danger-foreground",
+          }
+        : {
+            title: gt`Checks running`,
+            icon: "clock" as const,
+            tint: "accent-warning-foreground",
+          };
   const count = stale ? undefined : checks.count;
-  const a11y = stale ? title : checks.label;
   const showFailingAction =
     !stale && props.pr.state === "open" && props.pr.checks.some(isFailingCheck);
   return (
@@ -175,7 +173,7 @@ export function PullRequestChecksRow(
         tint={tint}
         value={count}
         compact
-        accessibilityLabel={gt`Checks, ${{ summary: a11y }}`}
+        accessibilityLabel={gt`Checks, ${{ summary: stale ? title : checks.label }}`}
         expanded={expanded}
         onPress={() => setExpanded(!expanded)}
       />

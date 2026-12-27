@@ -97,6 +97,20 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
 export const PULL_REQUEST_ACTIVITY_STALE_TIME_MS = 60_000;
 
+// Hosts ignore case in these names, so one query serves every spelling. The first one seen is
+// sent for all of them: the server names a repository without a project as the request does.
+const repositorySpellings = new Map<string, Pick<PullRequestRef, "host" | "repository">>();
+
+function sharedSpelling(host: string | undefined, repository: string) {
+  const key = JSON.stringify([host?.toLowerCase(), repository.toLowerCase()]);
+  let spelling = repositorySpellings.get(key);
+  if (spelling === undefined) {
+    spelling = { ...(host === undefined ? {} : { host }), repository };
+    repositorySpellings.set(key, spelling);
+  }
+  return spelling;
+}
+
 function normalizePullRequestQuery<A>(
   query: (target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef }) => A,
 ) {
@@ -108,8 +122,7 @@ function normalizePullRequestQuery<A>(
       environmentId,
       input: {
         projectId,
-        ...(host === undefined ? {} : { host }),
-        repository,
+        ...sharedSpelling(host, repository),
         number,
         ...(allowStale === undefined ? {} : { allowStale }),
         ...(expectedAccountId === undefined ? {} : { expectedAccountId }),

@@ -224,8 +224,9 @@ export function ThreadDetailsPrRow({
   const rowAction =
     pendingAction === "ready" || pendingAction === "merge"
       ? pendingAction
-      : // Neither can be offered from check rows that are out of date.
-        checksStale && (detailAction === "merge" || detailAction === "fix")
+      : // Out-of-date check rows cannot say what to fix, and only a newer "passing" still allows a merge.
+        checksStale &&
+          (detailAction === "fix" || (detailAction === "merge" && checksState !== "passing"))
         ? null
         : detailAction;
   const mergeBlockedReason =

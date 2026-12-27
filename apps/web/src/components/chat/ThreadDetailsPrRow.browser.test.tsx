@@ -422,6 +422,14 @@ it("drops the failed count and Fix once a newer summary says the checks passed",
   await expect.element(screen.getByText("1 failed")).not.toBeInTheDocument();
 });
 
+it("keeps Merge when a newer summary says the checks passed and every row was skipped", async () => {
+  await using screen = await setup();
+  state.status = "skipped";
+  state.summary = summary({ checksState: "passing" });
+  await rerenderRow(screen);
+  await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+});
+
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {
   await using screen = await setup();
   const title =

@@ -112,4 +112,66 @@ describe("resolveLatestPullRequestChecks", () => {
       checksStale: true,
     });
   });
+
+  it("uses CI read age separately from PR metadata age", () => {
+    const sameUpdatedAt = "2026-05-13T12:00:00Z";
+    const failureRows = detail({
+      updatedAt: sameUpdatedAt,
+      observedAt: 100,
+      checks: [{ name: "build", status: "failure", url: null, description: null }],
+    });
+    const pendingSummary = {
+      checksState: "pending" as const,
+      observedAt: 200,
+      updatedAt: sameUpdatedAt,
+    };
+    const passingSummary = {
+      checksState: "passing" as const,
+      observedAt: 300,
+      updatedAt: sameUpdatedAt,
+    };
+
+    // Detail 100, list pending 200, live checks failure 300: live failure wins.
+    expect(
+      resolveLatestPullRequestChecks(failureRows, pendingSummary, { checksObservedAt: 300 }),
+    ).toEqual({ checksState: "failing", checksStale: false });
+    // Opposite: a truly newer summary can replace stale rows.
+    expect(
+      resolveLatestPullRequestChecks(
+        detail({
+          updatedAt: sameUpdatedAt,
+          observedAt: 100,
+          checks: [{ name: "build", status: "failure", url: null, description: null }],
+        }),
+        passingSummary,
+        { checksObservedAt: 100 },
+      ),
+    ).toEqual({ checksState: "passing", checksStale: true });
+  });
+
+  it("does not let a saved snapshot without CI age override live check reads", () => {
+    const failureRows = detail({
+      updatedAt: "2026-05-13T12:00:00Z",
+      observedAt: 100,
+      checks: [{ name: "build", status: "failure", url: null, description: null }],
+    });
+    const savedPassing = {
+      checksState: "passing" as const,
+      updatedAt: "2026-05-13T12:01:00Z",
+    };
+    // Live check read arrived (300) -> saved snapshot without observedAt cannot win.
+    expect(
+      resolveLatestPullRequestChecks(failureRows, savedPassing, { checksObservedAt: 300 }),
+    ).toEqual({ checksState: "failing", checksStale: false });
+    // No separate check read, metadata newer than detail -> snapshot may set CI.
+    expect(
+      resolveLatestPullRequestChecks(
+        detail({ updatedAt: "2026-05-13T12:00:00Z", observedAt: 100, checks: [] }),
+        savedPassing,
+      ),
+    ).toEqual({
+      checksState: "passing",
+      checksStale: true,
+    });
+  });
 });

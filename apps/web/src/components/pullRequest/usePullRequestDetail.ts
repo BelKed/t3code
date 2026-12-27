@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  acceptedPullRequestChecksObservedAt,
+  resolvePullRequestDetailChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
 import {
   newestDisplayedPullRequestSummary,
   newestPullRequestSummary,
@@ -100,6 +103,11 @@ export function usePullRequestDetail(
       : null,
   );
   const liveDetail = resolvePullRequestDetailChecks(
+    detailQuery.data,
+    checksQuery.data,
+    checksQuery.dataUpdatedAt >= detailQuery.dataUpdatedAt,
+  );
+  const checksObservedAt = acceptedPullRequestChecksObservedAt(
     detailQuery.data,
     checksQuery.data,
     checksQuery.dataUpdatedAt >= detailQuery.dataUpdatedAt,
@@ -233,6 +241,7 @@ export function usePullRequestDetail(
     sharedSummary,
     coreDetail,
     detail: stableDetail,
+    checksObservedAt,
     observedAt: detail?.observedAt,
   };
 }

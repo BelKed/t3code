@@ -426,8 +426,28 @@ it.each(["failure", "pending"] as const)(
     await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Fix" })).not.toBeInTheDocument();
     await expect.element(screen.getByText("1 failed")).not.toBeInTheDocument();
+    expect(screen.container.querySelector('[aria-label*="All checks passed"]')).not.toBeNull();
   },
 );
+
+it("keeps the live failure when a saved passing summary has a newer updatedAt", async () => {
+  await using screen = await setup();
+  // Saved snapshot says passing (no CI age); live detail/checks read shows failure.
+  state.status = "failure";
+  state.summary = summary({
+    checksState: "passing",
+    title: "New title from summary",
+    updatedAt: "2026-11-18T14:00:00.000Z",
+  });
+  await rerenderRow(screen);
+  await expect.element(screen.getByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Fix" })).toBeVisible();
+  await expect.element(screen.getByText("1 failed")).toBeVisible();
+  const open = screen.getByRole("button", {
+    name: "Pull request #1, open: New title from summary",
+  });
+  await expect.element(open).toBeVisible();
+});
 
 it("keeps Merge when a newer summary says the checks passed and every row was skipped", async () => {
   await using screen = await setup();

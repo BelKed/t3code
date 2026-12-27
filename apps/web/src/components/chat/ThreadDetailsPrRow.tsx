@@ -52,7 +52,10 @@ import {
 } from "../pullRequest/pullRequestDetail.logic";
 import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
-import { resolveLatestPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  acceptedPullRequestChecksObservedAt,
+  resolveLatestPullRequestChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
 import {
   pullRequestChecksStatePresentation,
   PullRequestCheckStatusIcon,
@@ -157,6 +160,11 @@ export function ThreadDetailsPrRow({
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
   const readDetail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
+  const checksObservedAt = acceptedPullRequestChecksObservedAt(
+    detailData,
+    checksData,
+    checksAreNewer,
+  );
   // Lists, the thread and the panel can see a change before this row reads the detail again.
   const observedSummary = useSharedPullRequestSummary(environmentId, reference, {
     restoreDetail: true,
@@ -173,7 +181,9 @@ export function ThreadDetailsPrRow({
           pendingEdits,
         );
   const detail = overlayPullRequestSummary(readDetail, sharedSummary);
-  const { checksState, checksStale } = resolveLatestPullRequestChecks(detail, sharedSummary);
+  const { checksState, checksStale } = resolveLatestPullRequestChecks(readDetail, sharedSummary, {
+    checksObservedAt,
+  });
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;

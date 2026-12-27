@@ -544,6 +544,7 @@ export function PullRequestDetailPanel({
     activityQuery,
     activity,
     sharedSummary,
+    checksObservedAt,
     coreDetail,
     detail,
     observedAt,
@@ -1645,7 +1646,9 @@ export function PullRequestDetailPanel({
   );
   const can = (action: PullRequestAction) =>
     detail !== null && canPerformPullRequestAction(detail, action);
-  const { checksState, checksStale } = resolveLatestPullRequestChecks(detail, sharedSummary);
+  const { checksState, checksStale } = resolveLatestPullRequestChecks(detail, sharedSummary, {
+    checksObservedAt,
+  });
   const primaryAction = detail
     ? resolvePullRequestPrimaryControl({
         state: detail.state,

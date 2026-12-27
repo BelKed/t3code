@@ -173,8 +173,9 @@ describe("pull request detail overlay", () => {
       headSha: "unseen-head",
       mergeability: "unknown",
     });
+    // A known head SHA change means the old merge verdict may be stale.
     expect(shown(newer)).toMatchObject({
-      mergeability: "mergeable",
+      mergeability: "unknown",
       isDraft: true,
       changedFiles: 84,
       additions: 47,
@@ -182,6 +183,10 @@ describe("pull request detail overlay", () => {
       headSha: "shown-head",
     });
     expect(shown({ ...newer, mergeability: "conflicting" })?.mergeability).toBe("conflicting");
+    // Same head and branches: unknown is a lazy recompute, keep the known verdict.
+    expect(shown({ ...newer, headSha: "shown-head", mergeability: "unknown" })?.mergeability).toBe(
+      "mergeable",
+    );
   });
 
   it("leaves a detail alone when the summary is older", () => {

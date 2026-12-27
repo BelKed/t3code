@@ -327,7 +327,7 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
     : toneColor(theme, checks.tone);
   const count = stale ? undefined : checks.count;
   const definition = sourceControlClients.get(pr.provider);
-  const shown = pr.checks.filter((check) => check.placeholder !== true);
+  const shown = stale ? [] : pr.checks.filter((check) => check.placeholder !== true);
   return (
     <View>
       <CardRow
@@ -377,7 +377,7 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
                 />
               );
             })}
-          {shown.length === 0 ? (
+          {!stale && shown.length === 0 ? (
             <Text
               fontSize={12}
               color={theme.secondary}

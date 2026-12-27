@@ -113,6 +113,7 @@ import {
   overlayPullRequestSummary,
   pullRequestPendingEditsFor,
 } from "@t3tools/client-runtime/state/pull-requests";
+import { resolveLatestPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useProject } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -377,6 +378,8 @@ function PullRequestLabels(props: {
 
 function PullRequestOverview(props: {
   readonly pr: PullRequestDetail;
+  readonly checksState: "passing" | "failing" | "pending" | null;
+  readonly checksStale: boolean;
   readonly description: ReturnType<typeof usePullRequestDescription>;
   readonly params: PullRequestParams;
   readonly stack: PullRequestStackState;
@@ -390,7 +393,12 @@ function PullRequestOverview(props: {
     <View className="gap-5">
       <PullRequestStackCard params={props.params} state={props.stack} />
       <PullRequestCardGroup>
-        <PullRequestChecksRow pr={pr} params={props.params} />
+        <PullRequestChecksRow
+          pr={pr}
+          params={props.params}
+          checksState={props.checksState}
+          checksStale={props.checksStale}
+        />
         <PullRequestReviewersRow pr={pr} params={props.params} />
         <Animated.View layout={PR_ROW_LAYOUT}>
           <PullRequestBranchRow pr={pr} params={props.params} />
@@ -615,7 +623,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
-  const live = usePullRequestLiveChecks(params, result.data);
+  const { detail: live, checksObservedAt } = usePullRequestLiveChecks(params, result.data);
   const summary = params.initialSummary;
   const pendingEdits = useAtomValue(
     pullRequestPendingEditsFor(params.environmentId as EnvironmentId, target.input),
@@ -628,6 +636,11 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     pendingEdits,
   );
   const pr = overlayPullRequestSummary(live, sharedSummary);
+  const { checksState: latestChecksState, checksStale } = resolveLatestPullRequestChecks(
+    live,
+    sharedSummary,
+    { checksObservedAt },
+  );
   const identity = pr ?? summary;
   const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
   const artifacts = useMemo(
@@ -985,6 +998,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
           {pr ? (
             <PullRequestOverview
               pr={pr}
+              checksState={latestChecksState}
+              checksStale={checksStale}
               description={description}
               params={params}
               stack={stack}

@@ -474,13 +474,14 @@ const filesViewedAnswerListeners = new Map<
 >();
 
 function filesViewedAnswerKey({ environmentId, input }: EnvironmentQueryTarget<PullRequestRef>) {
+  // The answer names the repository as the shared query spells it, not necessarily as the caller did.
   return JSON.stringify([
     environmentId,
     input.projectId,
-    input.host,
+    input.host?.toLowerCase(),
     input.expectedAccountId,
     input.allowStale,
-    input.repository,
+    input.repository.toLowerCase(),
     input.number,
   ]);
 }

@@ -67,9 +67,11 @@ import {
   observePullRequestMetadata,
   rememberPullRequestListAnswer,
   restorePullRequestList,
+  subscribePullRequestFilesViewedAnswers,
   usePullRequestList,
   useSharedPullRequestSummary,
 } from "./pullRequests";
+import { createFilesViewedStore } from "../components/pullRequest/filesViewedStore";
 import {
   newestDisplayedPullRequestSummary,
   newestPullRequestSummary,
@@ -564,3 +566,44 @@ describe("pull request list answers across a reload", () => {
     expect(cleared.summaries.size).toBe(0);
   });
 });
+
+// regresia: #6
+effectIt.effect("clears a viewed mark when the answer spells the repository differently", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers();
+    const environmentId = EnvironmentId.make("files-viewed-spelling");
+    const reference = {
+      projectId: ProjectId.make("project"),
+      host: "GitHub.com",
+      repository: "Owner/Repo",
+      number: 7,
+    };
+    const shared = { ...reference, host: "github.com", repository: "owner/repo" };
+    const store = createFilesViewedStore({
+      flushDelayMs: 0,
+      subscribeAnswers: (target, onAnswer) =>
+        subscribePullRequestFilesViewedAnswers(
+          { environmentId: target.environmentId, input: target.reference },
+          onAnswer,
+        ),
+      send: async () => AsyncResult.success(undefined),
+      refresh: () => {},
+      reportFailure: () => {},
+    });
+    const scope = store.scope({ environmentId, reference });
+    const release = scope.subscribe(() => {});
+    scope.setViewed("a.ts", true, "shown-a");
+    yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+
+    yield* observations.handlers!.filesViewed!(
+      { environmentId, input: shared },
+      { files: [{ path: "a.ts", state: "dismissed" }], truncated: false },
+      registry,
+    );
+
+    expect(scope.getSnapshot().size).toBe(0);
+    expect(store.scope({ environmentId, reference: shared })).toBe(scope);
+    release();
+    vi.useRealTimers();
+  }),
+);

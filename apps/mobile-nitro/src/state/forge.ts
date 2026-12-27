@@ -85,8 +85,8 @@ export const filesViewedReadsKey = (target: {
   JSON.stringify([
     target.environmentId,
     target.input.projectId,
-    target.input.host ?? null,
-    target.input.repository,
+    target.input.host?.toLowerCase() ?? null,
+    target.input.repository.toLowerCase(),
     target.input.number,
   ]);
 

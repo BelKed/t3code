@@ -1,6 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
-import { pullRequestPendingEditsFor } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  acceptedPullRequestChecks,
+  resolveLatestPullRequestChecks,
+  resolvePullRequestDetailChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
+import {
+  newestDisplayedPullRequestSummary,
+  newestPullRequestSummary,
+  overlayPullRequestSummary,
+  pullRequestPendingEditsFor,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -15,8 +24,6 @@ import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import {
-  newestDisplayedPullRequestSummary,
-  newestPullRequestSummary,
   pullRequestEnvironment,
   pullRequestListEntryToSummary,
   useSharedPullRequestSummary,
@@ -96,10 +103,11 @@ export function usePullRequestDetail(
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
       : null,
   );
+  const checksAreNewer = checksQuery.dataUpdatedAt >= detailQuery.dataUpdatedAt;
   const liveDetail = resolvePullRequestDetailChecks(
     detailQuery.data,
     checksQuery.data,
-    checksQuery.dataUpdatedAt >= detailQuery.dataUpdatedAt,
+    checksAreNewer,
   );
   usePullRequestChecksRefresh({
     refresh: () => {
@@ -165,33 +173,13 @@ export function usePullRequestDetail(
     reference,
     pendingEdits,
   );
-  // `reviewDecision` stays the detail's: list and summary reads infer one from latest reviews,
-  // which counts approvals GitHub ignores, while detail reads carry only GitHub's own verdict.
-  const coreDetail =
-    resolvedCoreDetail === null || sharedSummary === null || sharedSummary === resolvedCoreDetail
-      ? resolvedCoreDetail
-      : {
-          ...resolvedCoreDetail,
-          title: sharedSummary.title,
-          state: sharedSummary.state,
-          headBranch: sharedSummary.headBranch,
-          baseBranch: sharedSummary.baseBranch,
-          updatedAt: sharedSummary.updatedAt,
-          author: sharedSummary.author ?? resolvedCoreDetail.author,
-          additions: sharedSummary.additions ?? resolvedCoreDetail.additions,
-          deletions: sharedSummary.deletions ?? resolvedCoreDetail.deletions,
-          changedFiles: sharedSummary.changedFiles ?? resolvedCoreDetail.changedFiles,
-          mergeability: sharedSummary.mergeability ?? resolvedCoreDetail.mergeability,
-          closedAt:
-            sharedSummary.closedAt === undefined
-              ? resolvedCoreDetail.closedAt
-              : sharedSummary.closedAt,
-          mergedAt:
-            sharedSummary.mergedAt === undefined
-              ? resolvedCoreDetail.mergedAt
-              : sharedSummary.mergedAt,
-          isDraft: sharedSummary.isDraft ?? resolvedCoreDetail.isDraft,
-        };
+  const coreDetail = overlayPullRequestSummary(resolvedCoreDetail, sharedSummary);
+  // From the detail as read: the overlay above gives it the summary's `updatedAt`.
+  const { checksState, checksStale } = resolveLatestPullRequestChecks(
+    resolvedCoreDetail,
+    sharedSummary,
+    acceptedPullRequestChecks(detailQuery.data, checksQuery.data, checksAreNewer),
+  );
   const detail =
     coreDetail === null
       ? null
@@ -256,6 +244,8 @@ export function usePullRequestDetail(
     sharedSummary,
     coreDetail,
     detail: stableDetail,
+    checksState,
+    checksStale,
     observedAt: detail?.observedAt,
   };
 }

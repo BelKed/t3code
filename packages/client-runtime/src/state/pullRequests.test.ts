@@ -1,9 +1,25 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
+import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import { PullRequestDiffLoader } from "./pullRequestDiffHttp.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
+  createPullRequestEnvironmentAtoms,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
@@ -597,3 +613,79 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
     false,
   );
 });
+
+it.effect("reads a pull request once however its repository and host are spelled", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("spelling-environment");
+    const requests: Array<string> = [];
+    const answer = (tag: string) => (input: { readonly repository: string }) =>
+      Effect.sync(() => {
+        requests.push(`${tag} ${input.repository}`);
+        return { state: "open" };
+      });
+    const session = {
+      client: {
+        [WS_METHODS.pullRequestsDetail]: answer("detail"),
+        [WS_METHODS.pullRequestsChecks]: answer("checks"),
+        [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+      },
+    } as unknown as RpcSession;
+    const supervisor = {
+      target: new BearerConnectionTarget({ environmentId, label: "Test", connectionId: "test" }),
+      session: yield* SubscriptionRef.make(Option.some(session)),
+      state: yield* SubscriptionRef.make({
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "connected" as const,
+      }),
+    } as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+    const environments: Pick<
+      EnvironmentRegistry.EnvironmentRegistry["Service"],
+      "entries" | "run" | "followStream"
+    > = {
+      entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+        new Map(),
+      ),
+      run: (_id, effect) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      followStream: (_id, stream) =>
+        Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+    };
+    const atoms = createPullRequestEnvironmentAtoms(
+      Atom.runtime(
+        Layer.merge(
+          PullRequestRefreshes.layer,
+          Layer.succeed(PullRequestDiffLoader, { load: () => Effect.never }),
+        ).pipe(
+          Layer.provideMerge(
+            Layer.succeed(
+              EnvironmentRegistry.EnvironmentRegistry,
+              environments as EnvironmentRegistry.EnvironmentRegistry["Service"],
+            ),
+          ),
+        ),
+      ),
+    );
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    // The remote's spelling, as a thread's branch pull request keeps it, and a parsed URL's.
+    const target = (host: string, repository: string) => ({
+      environmentId,
+      input: { projectId: ProjectId.make("project-1"), host, repository, number: 1 },
+    });
+    const remote = target("GitHub.com", "Owner/Repo");
+    const url = target("github.com", "owner/repo");
+
+    expect(atoms.detail(remote)).toBe(atoms.detail(url));
+    expect(atoms.checks(remote)).toBe(atoms.checks(url));
+    for (const atom of [
+      atoms.detail(remote),
+      atoms.detail(url),
+      atoms.checks(remote),
+      atoms.checks(url),
+    ]) {
+      yield* AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+    }
+    // The first spelling is the one sent: the server shows it for a repository without a project.
+    expect(requests).toEqual(["detail Owner/Repo", "checks Owner/Repo"]);
+  }),
+);

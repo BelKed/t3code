@@ -61,6 +61,8 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
     sharedSummary: shown.detail,
     coreDetail: shown.detail,
     detail: shown.detail,
+    checksState: "passing",
+    checksStale: false,
   })) as never,
 }));
 vi.mock(import("~/state/usePullRequestStack"), async (original) => ({

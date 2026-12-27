@@ -123,7 +123,12 @@ export function PullRequestStatusMenu(props: RowProps) {
   );
 }
 
-export function PullRequestChecksRow(props: RowProps) {
+export function PullRequestChecksRow(
+  props: RowProps & {
+    readonly checksState?: "passing" | "failing" | "pending" | null;
+    readonly checksStale?: boolean;
+  },
+) {
   const linked = parsePullRequestAnchor(props.params.navigationUrl)?.kind === "checks";
   const [expanded, setExpanded] = useState(linked);
   const [seenNavigation, setSeenNavigation] = useState(props.params.navigationId);
@@ -136,15 +141,39 @@ export function PullRequestChecksRow(props: RowProps) {
   const checks = pullRequestChecksSummary(props.pr, m);
   const action = usePullRequestAction(props.params, props.pr);
   const definition = sourceControlClients.get(props.pr.provider);
+  const stale = props.checksStale === true && props.checksState != null;
+  // Existing wording and colors: the same mapping the loading screen uses for a summary.
+  const { title, icon, tint } = !stale
+    ? checks
+    : props.checksState === "passing"
+      ? {
+          title: gt`Checks completed`,
+          icon: "checkmark.circle" as const,
+          tint: "accent-adaptive-emerald-600-400",
+        }
+      : props.checksState === "failing"
+        ? {
+            title: gt`Checks failing`,
+            icon: "exclamationmark.circle" as const,
+            tint: "accent-danger-foreground",
+          }
+        : {
+            title: gt`Checks running`,
+            icon: "clock" as const,
+            tint: "accent-warning-foreground",
+          };
+  const count = stale ? undefined : checks.count;
+  const showFailingAction =
+    !stale && props.pr.state === "open" && props.pr.checks.some(isFailingCheck);
   return (
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
-        title={checks.title}
-        icon={checks.icon}
-        tint={checks.tint}
-        value={checks.count}
+        title={title}
+        icon={icon}
+        tint={tint}
+        value={count}
         compact
-        accessibilityLabel={gt`Checks, ${{ summary: checks.label }}`}
+        accessibilityLabel={gt`Checks, ${{ summary: stale ? title : checks.label }}`}
         expanded={expanded}
         onPress={() => setExpanded(!expanded)}
       />
@@ -155,7 +184,7 @@ export function PullRequestChecksRow(props: RowProps) {
           exiting={PR_ROW_EXIT}
           className="pl-8"
         >
-          {props.pr.state === "open" && props.pr.checks.some(isFailingCheck) ? (
+          {showFailingAction ? (
             <PullRequestAgentRow {...props} task="feedback" title={gt`Fix failing checks`} />
           ) : null}
           {action.available("approve-workflows") ? (
@@ -185,24 +214,26 @@ export function PullRequestChecksRow(props: RowProps) {
               }
             />
           ) : null}
-          {[...props.pr.checks]
-            .sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status])
-            .map((check) => {
-              const status = checkStatus(check, m);
-              const url = check.url;
-              return (
-                <PullRequestCardRow
-                  key={`${check.name}:${url}`}
-                  title={check.name}
-                  icon={status.icon}
-                  tint={status.tint}
-                  value={status.label}
-                  detail={check.description ?? undefined}
-                  onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
-                />
-              );
-            })}
-          {!props.pr.checks.length ? (
+          {stale
+            ? null
+            : [...props.pr.checks]
+                .sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status])
+                .map((check) => {
+                  const status = checkStatus(check, m);
+                  const url = check.url;
+                  return (
+                    <PullRequestCardRow
+                      key={`${check.name}:${url}`}
+                      title={check.name}
+                      icon={status.icon}
+                      tint={status.tint}
+                      value={status.label}
+                      detail={check.description ?? undefined}
+                      onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
+                    />
+                  );
+                })}
+          {!stale && !props.pr.checks.length ? (
             <Text className="px-4 py-3 text-xs text-foreground-muted">
               <T>No checks reported.</T>
             </Text>

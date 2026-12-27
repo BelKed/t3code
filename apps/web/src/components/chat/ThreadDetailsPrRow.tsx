@@ -1,6 +1,10 @@
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
+import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
+import {
+  overlayPullRequestSummary,
+  pullRequestPendingEditsFor,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
@@ -27,7 +31,8 @@ import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
-import { pullRequestEnvironment } from "~/state/pullRequests";
+import { newestDisplayedPullRequestSummary } from "@t3tools/client-runtime/state/pull-requests";
+import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   useEnvironmentQueryIsNewer,
@@ -42,12 +47,18 @@ import {
   describePullRequestChecks,
   isPullRequestConflicting,
   resolvePullRequestMergeMethod,
+  resolvePullRequestReferenceHost,
   resolveThreadPanelPullRequestAction,
 } from "../pullRequest/pullRequestDetail.logic";
 import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import {
-  pullRequestChecksState,
+  acceptedPullRequestChecks,
+  resolveLatestPullRequestChecks,
+  resolvePullRequestDetailChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
+import {
+  pullRequestChecksStatePresentation,
   PullRequestCheckStatusIcon,
   PullRequestDiffStat,
   resolvePullRequestState,
@@ -121,13 +132,26 @@ export function ThreadDetailsPrRow({
   const serverConfigs = useServerConfigs();
   const supportsPullRequests = serverConfigs.get(environmentId) !== undefined;
   const repository = sourceControlClients.repositorySelector(project?.repositoryIdentity);
+  // Without a saved link, name the pull request as opening its URL in the panel does. The queries
+  // are keyed on the host and the repository's spelling, so any other name reads it a second time.
+  const branchLink = pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link : undefined;
+  const requested =
+    linkedReference ??
+    (repository === null
+      ? null
+      : branchLink
+        ? {
+            host: branchLink.authority ?? branchLink.host,
+            repository: branchLink.repository,
+            number,
+          }
+        : { repository, number });
   const reference: PullRequestRef | null =
-    supportsPullRequests && project !== null
-      ? linkedReference
-        ? { ...linkedReference, projectId: project.id as ProjectId }
-        : repository !== null
-          ? { projectId: project.id as ProjectId, repository, number }
-          : null
+    supportsPullRequests && project !== null && requested !== null
+      ? resolvePullRequestReferenceHost(
+          { ...requested, projectId: project.id as ProjectId },
+          project.repositoryIdentity,
+        )
       : null;
   const detailAtom =
     reference === null
@@ -149,7 +173,29 @@ export function ThreadDetailsPrRow({
   const checksSettledEmpty = useEnvironmentQuerySelector(checksAtom, isSettledWithoutChecks);
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
-  const detail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
+  const readDetail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
+  const checksRead = acceptedPullRequestChecks(detailData, checksData, checksAreNewer);
+  // Lists, the thread and the panel can see a change before this row reads the detail again.
+  const observedSummary = useSharedPullRequestSummary(environmentId, reference, {
+    restoreDetail: true,
+  });
+  const pendingEdits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
+  const sharedSummary =
+    reference === null
+      ? null
+      : newestDisplayedPullRequestSummary(
+          readDetail,
+          false,
+          observedSummary,
+          reference,
+          pendingEdits,
+        );
+  const detail = overlayPullRequestSummary(readDetail, sharedSummary);
+  const { checksState, checksStale } = resolveLatestPullRequestChecks(
+    readDetail,
+    sharedSummary,
+    checksRead,
+  );
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;
@@ -193,10 +239,18 @@ export function ThreadDetailsPrRow({
   );
   const [confirmingMerge, setConfirmingMerge] = useState(false);
 
+  const latestChecks = checksStale
+    ? (checksState ?? "none")
+    : classifyPullRequestChecks(detail?.checks ?? []);
+  const detailAction = resolveThreadPanelPullRequestAction(detail, latestChecks);
   const rowAction =
     pendingAction === "ready" || pendingAction === "merge"
       ? pendingAction
-      : resolveThreadPanelPullRequestAction(detail);
+      : // Out-of-date check rows cannot say what to fix, and only a newer "passing" still allows a merge.
+        checksStale &&
+          (detailAction === "fix" || (detailAction === "merge" && checksState !== "passing"))
+        ? null
+        : detailAction;
   const mergeBlockedReason =
     rowAction === "merge" && detail?.unresolvedThreadsBlockMerge
       ? gt`Resolve all threads before merging`
@@ -205,8 +259,6 @@ export function ThreadDetailsPrRow({
     setConfirmingMerge(false);
   }
   const conflicting = isPullRequestConflicting(detail);
-  const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
-  const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     detail ? allowedPullRequestMergeMethods(detail) : [],
     null,
@@ -375,19 +427,21 @@ export function ThreadDetailsPrRow({
                     {detail.baseBranch} ← {detail.headBranch}
                   </div>
                 </div>
-                {detail.state === "open" && checksState !== "none" ? (
+                {detail.state === "open" && latestChecks !== "none" ? (
                   <div className="flex min-w-0 items-center gap-2">
                     <PullRequestCheckStatusIcon
                       status={
-                        checksState === "failing"
+                        latestChecks === "failing"
                           ? "failure"
-                          : checksState === "pending"
+                          : latestChecks === "pending"
                             ? "pending"
                             : "success"
                       }
                     />
                     <div className="min-w-0 truncate text-foreground/75">
-                      {describePullRequestChecks(detail.checks, m)}
+                      {checksStale && checksState !== null
+                        ? pullRequestChecksStatePresentation(checksState, m).label
+                        : describePullRequestChecks(detail.checks, m)}
                     </div>
                   </div>
                 ) : null}
@@ -587,7 +641,7 @@ export function ThreadDetailsPrRow({
     </SharedTooltipTrigger>
   );
 
-  const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
+  const showChecks = detail !== null && checksState !== null && !conflicting && !detail.isDraft;
 
   return (
     <>
@@ -598,15 +652,16 @@ export function ThreadDetailsPrRow({
             <span aria-hidden className="me-1 shrink-0 tabular-nums">
               #{number}
             </span>
-            {showChecks && checksRollup !== null ? (
+            {showChecks && checksState !== null ? (
               <PullRequestChecksPopover
-                checksState={checksRollup}
+                checksState={checksState}
                 checks={detail.checks}
+                stale={checksStale}
                 variant="count"
                 render={
                   <ThreadDetailsControl
                     part="checks"
-                    tone={checksRollup === "failing" ? "destructive" : "default"}
+                    tone={checksState === "failing" ? "destructive" : "default"}
                   />
                 }
               />

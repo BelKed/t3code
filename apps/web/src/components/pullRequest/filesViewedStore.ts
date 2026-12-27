@@ -219,10 +219,10 @@ function filesViewedScopeKey({ environmentId, reference }: FilesViewedTarget): s
   return JSON.stringify([
     environmentId,
     reference.projectId,
-    reference.host ?? null,
+    reference.host?.toLowerCase() ?? null,
     reference.expectedAccountId ?? null,
     reference.allowStale ?? null,
-    reference.repository,
+    reference.repository.toLowerCase(),
     reference.number,
   ]);
 }

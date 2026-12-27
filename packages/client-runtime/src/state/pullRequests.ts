@@ -97,6 +97,20 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
 export const PULL_REQUEST_ACTIVITY_STALE_TIME_MS = 60_000;
 
+// Hosts ignore case in these names, so one query serves every spelling. The first one seen is
+// sent for all of them: the server names a repository without a project as the request does.
+const repositorySpellings = new Map<string, Pick<PullRequestRef, "host" | "repository">>();
+
+function sharedSpelling(host: string | undefined, repository: string) {
+  const key = JSON.stringify([host?.toLowerCase(), repository.toLowerCase()]);
+  let spelling = repositorySpellings.get(key);
+  if (spelling === undefined) {
+    spelling = { ...(host === undefined ? {} : { host }), repository };
+    repositorySpellings.set(key, spelling);
+  }
+  return spelling;
+}
+
 function normalizePullRequestQuery<A>(
   query: (target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef }) => A,
 ) {
@@ -108,8 +122,7 @@ function normalizePullRequestQuery<A>(
       environmentId,
       input: {
         projectId,
-        ...(host === undefined ? {} : { host }),
-        repository,
+        ...sharedSpelling(host, repository),
         number,
         ...(allowStale === undefined ? {} : { allowStale }),
         ...(expectedAccountId === undefined ? {} : { expectedAccountId }),
@@ -510,6 +523,59 @@ export function newestPullRequestSummary(
   if (current === null) return observed;
   if (observed === null) return current;
   return comparePullRequestSummaries(current, observed) >= 0 ? observed : current;
+}
+
+/** A stored snapshot carries no edit, so a shared summary dated the same wins over it. */
+export function newestDisplayedPullRequestSummary(
+  detail: PullRequestSummary | null,
+  fromSnapshot: boolean,
+  shared: PullRequestSummary | null,
+  reference: PullRequestRef,
+  edits: ReadonlyArray<PullRequestPendingEdit>,
+): PullRequestSummary | null {
+  // With no shared summary the snapshot is all there is, and no answer applied its edits yet.
+  return applyPullRequestSummaryEdits(
+    reference,
+    fromSnapshot
+      ? newestPullRequestSummary(detail, shared)
+      : newestPullRequestSummary(shared, detail),
+    edits,
+  );
+}
+
+/** `detail` with what a newer summary says laid over it; itself when the summary adds nothing. */
+export function overlayPullRequestSummary(
+  detail: PullRequestDetail | null,
+  summary: PullRequestSummary | null,
+): PullRequestDetail | null {
+  if (detail === null || summary === null || summary === detail) return detail;
+  // `reviewDecision` stays the detail's: list and summary reads infer one from latest reviews,
+  // which counts approvals GitHub ignores, while detail reads carry only GitHub's own verdict.
+  return {
+    ...detail,
+    title: summary.title,
+    state: summary.state,
+    headBranch: summary.headBranch,
+    baseBranch: summary.baseBranch,
+    updatedAt: summary.updatedAt,
+    author: summary.author ?? detail.author,
+    additions: summary.additions ?? detail.additions,
+    deletions: summary.deletions ?? detail.deletions,
+    changedFiles: summary.changedFiles ?? detail.changedFiles,
+    // Hosts compute this lazily, so "unknown" must not erase a verdict the detail already has
+    // unless the branches changed or a head SHA change is known.
+    mergeability:
+      summary.mergeability === undefined ||
+      (summary.mergeability === "unknown" &&
+        summary.baseBranch === detail.baseBranch &&
+        summary.headBranch === detail.headBranch &&
+        !(summary.headSha && detail.headSha && summary.headSha !== detail.headSha))
+        ? detail.mergeability
+        : summary.mergeability,
+    closedAt: summary.closedAt === undefined ? detail.closedAt : summary.closedAt,
+    mergedAt: summary.mergedAt === undefined ? detail.mergedAt : summary.mergedAt,
+    isDraft: summary.isDraft ?? detail.isDraft,
+  };
 }
 
 export type ObservedPullRequestStatus = Pick<

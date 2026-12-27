@@ -8,8 +8,8 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  applyPullRequestSummaryEdits,
   acceptsObservedMergeability,
+  applyPullRequestSummaryEdits,
   comparePullRequestSummaries,
   createLinkedPullRequestSummaryAtomFamily,
   newestPullRequestSummary,
@@ -17,7 +17,6 @@ import {
   createPullRequestStackAtomFamily,
   pullRequestPendingEditsFor,
   pullRequestHostAnswer,
-  type PullRequestPendingEdit,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { isAwaitingAnswer } from "@t3tools/client-runtime/state/runtime";
 
@@ -62,7 +61,7 @@ import {
   readPullRequestDetailSnapshot,
   writePullRequestDetailSnapshot,
 } from "../components/pullRequest/pullRequestSnapshotStorage";
-import { pullRequestChecksState } from "../components/pullRequest/pullRequestPresentation";
+import { pullRequestChecksState } from "@t3tools/client-runtime/pull-request-checks";
 import { useGuideRunStore } from "../components/pullRequest/guide/guideRunStore";
 import { formatEnvironmentQueryError } from "./query";
 import { environmentProjects } from "./projects";
@@ -72,24 +71,6 @@ export interface ObservedPullRequestSummary {
   readonly summary: PullRequestSummary;
   /** Client arrival time, the only ordering older servers leave us for same-dated snapshots. */
   readonly observedAt: number;
-}
-
-/** A stored snapshot carries no edit, so a shared summary dated the same wins over it. */
-export function newestDisplayedPullRequestSummary(
-  detail: PullRequestSummary | null,
-  fromSnapshot: boolean,
-  shared: PullRequestSummary | null,
-  reference: PullRequestRef,
-  edits: ReadonlyArray<PullRequestPendingEdit>,
-): PullRequestSummary | null {
-  // With no shared summary the snapshot is all there is, and no answer applied its edits yet.
-  return applyPullRequestSummaryEdits(
-    reference,
-    fromSnapshot
-      ? newestPullRequestSummary(detail, shared)
-      : newestPullRequestSummary(shared, detail),
-    edits,
-  );
 }
 
 export function pullRequestListEntryToSummary(entry: PullRequestListEntry): PullRequestSummary {
@@ -493,13 +474,14 @@ const filesViewedAnswerListeners = new Map<
 >();
 
 function filesViewedAnswerKey({ environmentId, input }: EnvironmentQueryTarget<PullRequestRef>) {
+  // The answer names the repository as the shared query spells it, not necessarily as the caller did.
   return JSON.stringify([
     environmentId,
     input.projectId,
-    input.host,
+    input.host?.toLowerCase(),
     input.expectedAccountId,
     input.allowStale,
-    input.repository,
+    input.repository.toLowerCase(),
     input.number,
   ]);
 }

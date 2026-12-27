@@ -1,7 +1,7 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PullRequestCheck } from "@t3tools/contracts/pullRequest";
+import type { PullRequestCheck, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { DraftId } from "~/composerDraftStore";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -28,6 +28,12 @@ const state = vi.hoisted(() => ({
   projects: [] as unknown[],
   pullRequests: [] as unknown[],
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
+  summary: null as PullRequestSummary | null,
+  checksSupported: true,
+  panelData: new Map<string, object>(),
+  // Queries read through `useEnvironmentQuery`, and checks answers that reached only one query.
+  queried: new Set<unknown>(),
+  answered: new Map<unknown, PullRequestCheck["status"]>(),
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -41,7 +47,15 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     new Map([
       [
         EnvironmentId.make("environment"),
-        { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
+        {
+          environment: {
+            capabilities: {
+              pullRequests: true,
+              pullRequestChecks: state.checksSupported,
+              issues: state.issuesSupported,
+            },
+          },
+        },
       ],
     ])) as never,
   useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("environment")]),
@@ -50,8 +64,12 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
 }));
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
+vi.mock(import("~/state/pullRequests"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSharedPullRequestSummary: () => state.summary,
+}));
 
-const queryData = () => ({
+const queryData = (atom: unknown) => ({
   projectId: ProjectId.make("project"),
   workspaceRoot: "/workspace",
   url: "https://github.com/owner/repo/pull/1",
@@ -61,13 +79,18 @@ const queryData = () => ({
   isDraft: state.isDraft,
   unresolvedThreadsBlockMerge: state.unresolvedThreadsBlockMerge,
   headSha: state.headSha,
+  updatedAt: "2026-11-18T12:00:00.000Z",
+  observedAt: 100,
   mergeability: "mergeable",
   headBranch: "feature",
   baseBranch: "main",
   changedFiles: 1,
   additions: 1,
   deletions: 0,
-  checks: [state.status, ...(state.extraStatus ? [state.extraStatus] : [])].map((status) => ({
+  checks: [
+    state.answered.get(atom) ?? state.status,
+    ...(state.extraStatus ? [state.extraStatus] : []),
+  ].map((status) => ({
     name: `CI-${status}`,
     status,
     description: null,
@@ -81,21 +104,33 @@ const queryData = () => ({
     rebase: state.mergeMethods.includes("rebase"),
   },
 });
+// One object per content: the panel's hook compares reads by identity.
+const readData = (atom: unknown) => {
+  state.queried.add(atom);
+  const data = {
+    ...queryData(atom),
+    code: { additions: 1, deletions: 0 },
+    tests: { additions: 0, deletions: 0 },
+    mocks: { additions: 0, deletions: 0 },
+    generated: { additions: 0, deletions: 0 },
+    docs: { additions: 7, deletions: 3 },
+  };
+  const key = JSON.stringify(data);
+  if (!state.panelData.has(key)) state.panelData.set(key, data);
+  return state.panelData.get(key)!;
+};
 vi.mock(import("~/state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
-    select(AsyncResult.success(queryData()))) as never,
+  useEnvironmentQuerySelector: ((atom: unknown, select: (result: unknown) => unknown) =>
+    select(atom === null ? AsyncResult.initial() : AsyncResult.success(queryData(atom)))) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
-  useEnvironmentQuery: (() => ({
-    data: {
-      code: { additions: 1, deletions: 0 },
-      tests: { additions: 0, deletions: 0 },
-      mocks: { additions: 0, deletions: 0 },
-      generated: { additions: 0, deletions: 0 },
-      docs: { additions: 7, deletions: 3 },
-    },
+  useEnvironmentQuery: ((atom: unknown) => ({
+    data: atom === null ? null : readData(atom),
+    dataUpdatedAt: 0,
     isPending: false,
+    isSuccess: atom !== null,
+    refresh: vi.fn(),
   })) as never,
 }));
 vi.mock(import("../pullRequest/usePullRequestActions"), async (importOriginal) => ({
@@ -134,6 +169,7 @@ import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
+import { usePullRequestDetail } from "../pullRequest/usePullRequestDetail";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -265,6 +301,10 @@ async function setup() {
   state.projects = [];
   state.pullRequests = [];
   state.projectMergeMethods = {};
+  state.summary = null;
+  state.checksSupported = true;
+  state.queried.clear();
+  state.answered.clear();
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
@@ -336,6 +376,223 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+});
+
+const summary = (overrides: Partial<PullRequestSummary>): PullRequestSummary => ({
+  provider: SourceControlProviderKind.make("github"),
+  projectId: repositoryProject.id,
+  repository: "owner/repo",
+  number: 1,
+  title: "Test PR",
+  url: "https://github.com/owner/repo/pull/1",
+  state: "open",
+  isDraft: false,
+  headBranch: "feature",
+  baseBranch: "main",
+  updatedAt: "2026-11-18T13:00:00.000Z",
+  // Read after the detail, as a list or thread read that saw the change first would be.
+  observedAt: 200,
+  changedFiles: 84,
+  checksState: "pending",
+  ...overrides,
+});
+
+/** The thread link's stored snapshot, which carries no read time. */
+const savedSummary = (overrides: Partial<PullRequestSummary>): PullRequestSummary => {
+  const { observedAt: _, ...saved } = summary(overrides);
+  return saved;
+};
+
+async function rerenderRow(screen: Awaited<ReturnType<typeof setup>>) {
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="Test PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+}
+
+// The card kept offering Merge after the thread had seen the pull request change.
+it.each([
+  { name: "draft", overrides: { isDraft: true }, label: "draft", action: "Ready" },
+  { name: "running checks", overrides: {}, label: "open", action: null },
+  { name: "merge", overrides: { state: "merged" as const }, label: "merged", action: null },
+])("shows a newer $name over the older detail", async ({ overrides, label, action }) => {
+  await using screen = await setup();
+  state.summary = summary(overrides);
+  await rerenderRow(screen);
+  const open = screen.getByRole("button", { name: `Pull request #1, ${label}: Test PR` });
+  await expect.element(open).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+  if (action !== null) {
+    await expect.element(screen.getByRole("button", { name: action })).toBeVisible();
+  }
+  expect(screen.container.querySelector('[aria-label*="All checks passed"]')).toBeNull();
+  await userEvent.hover(open);
+  await expect.element(page.getByText(/^84 files/)).toBeVisible();
+  await expect.element(page.getByText("All checks passed")).not.toBeInTheDocument();
+});
+
+it("keeps the detail when the saved summary is older", async () => {
+  await using screen = await setup();
+  state.summary = savedSummary({ isDraft: true, updatedAt: "2026-11-18T11:00:00.000Z" });
+  await rerenderRow(screen);
+  await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+  const open = screen.getByRole("button", { name: "Pull request #1, open: Test PR" });
+  await userEvent.hover(open);
+  await expect.element(page.getByText(/^1 file/)).toBeVisible();
+  await expect.element(page.getByText("All checks passed")).toBeVisible();
+});
+
+it.each(["failure", "pending"] as const)(
+  "offers Merge instead of the cached %s check once a newer summary says the checks passed",
+  async (status) => {
+    await using screen = await setup();
+    state.status = status;
+    await rerenderRow(screen);
+    await expect.element(screen.getByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+    if (status === "failure") {
+      await expect.element(screen.getByRole("button", { name: "Fix" })).toBeVisible();
+      await expect.element(screen.getByText("1 failed")).toBeVisible();
+    }
+    state.summary = summary({ checksState: "passing" });
+    await rerenderRow(screen);
+    await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Fix" })).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1 failed")).not.toBeInTheDocument();
+  },
+);
+
+it("keeps the live failure over a saved passing snapshot that the host dated later", async () => {
+  await using screen = await setup();
+  state.status = "failure";
+  state.summary = savedSummary({
+    checksState: "passing",
+    title: "Renamed",
+    updatedAt: "2026-11-18T14:00:00.000Z",
+  });
+  await rerenderRow(screen);
+  await expect
+    .element(screen.getByRole("button", { name: "Pull request #1, open: Renamed" }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Fix" })).toBeVisible();
+  await expect.element(screen.getByText("1 failed")).toBeVisible();
+});
+
+/** The panel's read of the pull request, named as opening its URL names it. */
+function PanelChecks() {
+  const { checksState } = usePullRequestDetail(
+    threadRef.environmentId,
+    { projectId: repositoryProject.id, host: "github.com", repository: "owner/repo", number: 1 },
+    null,
+    { loadActivity: false },
+  );
+  return <output>Panel checks: {checksState}</output>;
+}
+
+it.each([
+  { read: "no separate checks read", checksSupported: false, expected: "passing" },
+  { read: "a separate checks read", checksSupported: true, expected: "pending" },
+])(
+  "gives the card and the panel the same CI state for a saved snapshot with $read",
+  async ({ checksSupported, expected }) => {
+    await using screen = await setup();
+    state.checksSupported = checksSupported;
+    state.status = "pending";
+    state.summary = savedSummary({ checksState: "passing" });
+    await act(async () => {
+      await screen.rerender(
+        <>
+          <ThreadDetailsPrRow
+            environmentId={EnvironmentId.make("environment")}
+            pr={null}
+            number={1}
+            status={null}
+            project={repositoryProject}
+            label="Test PR"
+            onOpen={vi.fn()}
+          />
+          <PanelChecks />
+        </>,
+      );
+    });
+    await expect.element(screen.getByText(`Panel checks: ${expected}`)).toBeVisible();
+    const merge = screen.getByRole("button", { name: "Merge" });
+    if (expected === "passing") await expect.element(merge).toBeVisible();
+    else await expect.element(merge).not.toBeInTheDocument();
+  },
+);
+
+// The card named it without a host, so it kept its own queries and its own answers.
+it.each([
+  { name: "no branch pull request", remote: "owner/repo", pr: null },
+  {
+    name: "a remote that spells the repository apart from its URL",
+    remote: "Owner/Repo",
+    pr: {
+      number: 1,
+      title: "Test PR",
+      url: "https://github.com/Owner/Repo/pull/1",
+      baseRef: "main",
+      headRef: "feature",
+      state: "open" as const,
+    },
+  },
+])(
+  "shows the card a checks answer the panel got, without a saved link and with $name",
+  async ({ remote, pr }) => {
+    await using screen = await setup();
+    const render = () =>
+      act(async () => {
+        await screen.rerender(
+          <>
+            <ThreadDetailsPrRow
+              environmentId={EnvironmentId.make("environment")}
+              pr={pr}
+              number={1}
+              status={null}
+              project={{
+                ...repositoryProject,
+                repositoryIdentity: {
+                  ...repositoryProject.repositoryIdentity,
+                  displayName: remote,
+                },
+              }}
+              label="Test PR"
+              onOpen={vi.fn()}
+            />
+            <PanelChecks />
+          </>,
+        );
+      });
+    await render();
+    await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+    for (const atom of state.queried) state.answered.set(atom, "failure");
+    await render();
+    await expect.element(screen.getByText("Panel checks: failing")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1 failed")).toBeVisible();
+  },
+);
+
+it("keeps Merge when a newer summary says the checks passed and every row was skipped", async () => {
+  await using screen = await setup();
+  state.status = "skipped";
+  state.summary = summary({ checksState: "passing" });
+  await rerenderRow(screen);
+  await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+  // Skipped rows alone show no indicator, so this one comes from the summary.
+  expect(
+    screen.container.querySelector('[aria-label="Open checks: All checks have passed"]'),
+  ).not.toBeNull();
 });
 
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {

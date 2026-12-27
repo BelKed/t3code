@@ -9,7 +9,10 @@ import type {
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { it as effectIt } from "@effect/vitest";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  overlayPullRequestSummary,
+  type PullRequestAnswerHandlers,
+} from "@t3tools/client-runtime/state/pull-requests";
 import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
@@ -62,13 +65,17 @@ import {
   observedPullRequestSummary,
   observePullRequestChecks,
   observePullRequestMetadata,
-  newestPullRequestSummary,
-  newestDisplayedPullRequestSummary,
   rememberPullRequestListAnswer,
   restorePullRequestList,
+  subscribePullRequestFilesViewedAnswers,
   usePullRequestList,
   useSharedPullRequestSummary,
 } from "./pullRequests";
+import { createFilesViewedStore } from "../components/pullRequest/filesViewedStore";
+import {
+  newestDisplayedPullRequestSummary,
+  newestPullRequestSummary,
+} from "@t3tools/client-runtime/state/pull-requests";
 
 function summary(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
   return {
@@ -142,6 +149,50 @@ describe("pull request summary cache", () => {
     expect(newestDisplayedPullRequestSummary(loaded, true, null, loaded, [titleEdit])?.title).toBe(
       "Pending title",
     );
+  });
+});
+
+describe("pull request detail overlay", () => {
+  const detail = {
+    ...summary({ updatedAt: "2026-09-10T00:00:00Z" }),
+    changedFiles: 14,
+    additions: 47,
+    deletions: 32,
+    headSha: "shown-head",
+    mergeability: "mergeable",
+  } as PullRequestDetail;
+  const shown = (other: PullRequestSummary) =>
+    overlayPullRequestSummary(
+      detail,
+      newestDisplayedPullRequestSummary(detail, false, other, detail, []),
+    );
+
+  it("takes what a newer summary knows and keeps the rest, with the head that was read", () => {
+    const newer = summary({
+      updatedAt: "2026-09-11T00:00:00Z",
+      isDraft: true,
+      changedFiles: 84,
+      headSha: "unseen-head",
+      mergeability: "unknown",
+    });
+    // A known head SHA change means the old merge verdict may be stale.
+    expect(shown(newer)).toMatchObject({
+      mergeability: "unknown",
+      isDraft: true,
+      changedFiles: 84,
+      additions: 47,
+      deletions: 32,
+      headSha: "shown-head",
+    });
+    expect(shown({ ...newer, mergeability: "conflicting" })?.mergeability).toBe("conflicting");
+    // Same head and branches: unknown is a lazy recompute, keep the known verdict.
+    expect(shown({ ...newer, headSha: "shown-head", mergeability: "unknown" })?.mergeability).toBe(
+      "mergeable",
+    );
+  });
+
+  it("leaves a detail alone when the summary is older", () => {
+    expect(shown(summary({ updatedAt: "2026-09-09T00:00:00Z", isDraft: true }))).toBe(detail);
   });
 });
 
@@ -515,3 +566,44 @@ describe("pull request list answers across a reload", () => {
     expect(cleared.summaries.size).toBe(0);
   });
 });
+
+// regresia: #6
+effectIt.effect("clears a viewed mark when the answer spells the repository differently", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers();
+    const environmentId = EnvironmentId.make("files-viewed-spelling");
+    const reference = {
+      projectId: ProjectId.make("project"),
+      host: "GitHub.com",
+      repository: "Owner/Repo",
+      number: 7,
+    };
+    const shared = { ...reference, host: "github.com", repository: "owner/repo" };
+    const store = createFilesViewedStore({
+      flushDelayMs: 0,
+      subscribeAnswers: (target, onAnswer) =>
+        subscribePullRequestFilesViewedAnswers(
+          { environmentId: target.environmentId, input: target.reference },
+          onAnswer,
+        ),
+      send: async () => AsyncResult.success(undefined),
+      refresh: () => {},
+      reportFailure: () => {},
+    });
+    const scope = store.scope({ environmentId, reference });
+    const release = scope.subscribe(() => {});
+    scope.setViewed("a.ts", true, "shown-a");
+    yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+
+    yield* observations.handlers!.filesViewed!(
+      { environmentId, input: shared },
+      { files: [{ path: "a.ts", state: "dismissed" }], truncated: false },
+      registry,
+    );
+
+    expect(scope.getSnapshot().size).toBe(0);
+    expect(store.scope({ environmentId, reference: shared })).toBe(scope);
+    release();
+    vi.useRealTimers();
+  }),
+);
